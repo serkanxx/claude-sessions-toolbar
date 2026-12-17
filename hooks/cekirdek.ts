@@ -1,0 +1,1199 @@
+// Oturum tarayıcısının çekirdeği.
+//
+// Claude masaüstü uygulamasının oturum kayıtlarını (%APPDATA%\Claude\claude-code-sessions\<hesap>\<org>\local_*.json),
+// çalışan oturumların kayıt dosyalarını (~/.claude/sessions/<pid>.json) ve terminal transkriptlerini
+// (~/.claude/projects/<proje>/<oturum>.jsonl) okuyup seçili projenin oturumlarını durumlarıyla listeler.
+//
+// Dosya erişimi dışarıdan verilir (eklentide $.fs, denemede Node): burada yalnız ayrıştırma ve
+// birleştirme var; Node ya da DOM kullanılmaz. Okumalar artımlıdır: değişmeyen dosya (aynı boyut ve
+// değişim zamanı) önbellekten gelir.
+
+import type { HesapBilgisi, OturumDurumu, OturumKaynagi, OturumSatiri } from '../types'
+
+export type DosyaGirdisi = {
+  ad: string
+  tur: 'dosya' | 'klasor' | 'diger'
+  boyut: number
+  degisim: number
+}
+
+export type Okuyucu = {
+  /** Klasörü listeler; klasör yoksa boş dizi döner. */
+  listele: (yol: string) => Promise<DosyaGirdisi[]>
+  /** Metni okur; aralık verilirse yalnız o bayt aralığını. */
+  oku: (yol: string, aralik?: { bas: number; uzunluk: number }) => Promise<string>
+}
+
+export type TaramaOrtami = {
+  ayrac: '\\' | '/'
+  /** ~/.claude (ya da CLAUDE_CONFIG_DIR) */
+  claudeKlasoru: string
+  /** %APPDATA%\Claude\claude-code-sessions; masaüstü uygulaması yoksa null */
+  masaustuKlasoru: string | null
+  /** Seçili projenin kökü (worktree'den ana klasöre indirgenmiş), özgün yazımla. */
+  projeKoku: string
+  /** Bu oturumun kimliği ($.session.id()). */
+  buOturumKimligi: string
+  /** Canlı süreç kimlikleri; null: denetlenemedi, kayıttaki her süreç canlı sayılır. */
+  canliPidler: ReadonlySet<number> | null
+}
+
+/** Masaüstü oturum kaydından gereken alanlar. */
+export type MasaustuOzeti = {
+  id: string
+  cli: string
+  sonCli: string
+  /** Oturumun açıldığı klasör (originCwd, yoksa cwd). */
+  klasor: string
+  /** Oturumun şu an çalıştığı klasör (worktree olabilir). */
+  calisma: string
+  baslik: string
+  arsiv: boolean
+  sonEtkinlik: number
+  /** Uygulamanın tur özeti: completed | blocked | review_ready | '' */
+  kategori: string
+  ozetAyrinti: string
+  gereken: string
+  /** Özet son asistan mesajına mı ait (bayat değil mi). */
+  ozetGuncel: boolean
+  turAcik: boolean
+  hata: boolean
+  kesik: boolean
+}
+
+/** Transkriptten gereken alanlar. */
+export type TranskriptOzeti = {
+  /** entrypoint: cli | claude-desktop | claude-vscode | sdk-… ; bulunamazsa '?' */
+  giris: string
+  klasor: string
+  baslik: string
+  ilkIstem: string
+  /** Son `last-prompt` satırındaki istem: başlık yoksa yedek başlık. */
+  sonIstem: string
+  /** session-owner satırındaki hesap kimliği; bilinmiyorsa boş. */
+  hesap: string
+  /** Yalnız terminal oturumlarında dolu. */
+  durum: OturumDurumu | ''
+  ayrinti: string
+  mesajVar: boolean
+}
+
+export type Onbellek = {
+  surum: number
+  masaustu: Record<string, { m: number; s: number; o: MasaustuOzeti | null }>
+  transkript: Record<string, { m: number; s: number; o: TranskriptOzeti }>
+  arsiv: Record<string, { m: number; s: number; idler: string[] }>
+  /**
+   * Arşivlenmiş kayıtların terminal oturum kimliği (yalnız ilk 2 KB okunur): terminalden alınıp
+   * sonra arşivlenen oturumun transkripti "Terminal" satırı olarak görünmesin.
+   */
+  arsivCli: Record<string, { m: number; s: number; cli: string; son: number }>
+}
+
+export type CanliKayit = {
+  pid: number
+  oturum: string
+  klasor: string
+  giris: string
+  masaustuKimligi: string
+  /** busy | waiting | idle */
+  durum: string
+  ad: string
+  guncellendi: number
+}
+
+export type TaramaSonucu = {
+  oturumlar: OturumSatiri[]
+  /** Bütçe yetmediği için bu turda okunamayan dosya sayısı. */
+  kalanIs: number
+  hatalar: string[]
+  onbellekDegisti: boolean
+  /** Çalışan oturum kayıtlarından biri süreç listesinde yok: liste eski olabilir, yenilenmeli. */
+  bilinmeyenPid: boolean
+}
+
+export const ONBELLEK_SURUMU = 3
+
+/** Arşivlenmiş kayıttan okunan baş: cliSessionId ve lastActivityAt ilk alanlardandır. */
+const ARSIV_BAS_UZUNLUGU = 4096
+
+/** Terminalden (ya da VS Code'dan) açılmış sayılan transkript giriş noktaları. */
+const TERMINAL_GIRISLERI = new Set(['cli', 'claude-vscode'])
+
+const BAS_UZUNLUGU = 16 * 1024
+const KUYRUK_UZUNLUGU = 64 * 1024
+const TAM_OKUMA_SINIRI = 128 * 1024
+const AZAMI_OKUMA = 4 * 1024 * 1024 - 1
+/** İlk istemi aramak için (ilk satırlar 40 KB'ı aşan ekler olabilir). */
+const TRANSKRIPT_BAS = 128 * 1024
+/** Kuyrukta giriş noktası yoksa başta aranacak uzunluk. */
+const TRANSKRIPT_GENIS_BAS = 256 * 1024
+const TRANSKRIPT_KUYRUK = 64 * 1024
+/** Kuyrukta mesaj satırı yoksa (son satırlar büyük ekler) okunacak geniş kuyruk. */
+const TRANSKRIPT_GENIS_KUYRUK = 1024 * 1024
+/** Masaüstünün başlattığı oturumların mesaj satırlarında olan alan; gerçek terminal oturumunda yok. */
+const MASAUSTU_ISARETI = '"clientPlatform":"'
+/** Masaüstünün `cli` giriş noktasıyla başlattığı oturumlar: terminal sayılmaz. */
+const MASAUSTU_CLI = 'cli-masaustu'
+
+export function bosOnbellek(): Onbellek {
+  return { surum: ONBELLEK_SURUMU, masaustu: {}, transkript: {}, arsiv: {}, arsivCli: {} }
+}
+
+// ---------------------------------------------------------------- yollar
+
+export function birlestir(ayrac: string, ...parcalar: string[]): string {
+  return parcalar
+    .filter(p => p !== '')
+    .map((p, i) => (i === 0 ? p.replace(/[\\/]+$/, '') : p.replace(/^[\\/]+|[\\/]+$/g, '')))
+    .join(ayrac)
+}
+
+/** Karşılaştırma için: ayraçlar '/', sondaki ayraç yok, küçük harf (Windows yolları). */
+function yolAnahtari(yol: string): string {
+  return yol.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+const WORKTREE_SONEKI = /[\\/]\.claude[\\/]worktrees[\\/][^\\/]+[\\/]?$/i
+
+/** Worktree kökünü (…\.claude\worktrees\<ad>) ana proje klasörüne indirger. */
+export function projeKokunuBul(kok: string): string {
+  return kok.replace(WORKTREE_SONEKI, '')
+}
+
+/** Yol proje klasörünün kendisi ya da altında mı (kardeş klasör sayılmaz). */
+export function projeIcinde(yol: string, kok: string): boolean {
+  if (!yol || !kok) return false
+  const a = yolAnahtari(yol)
+  const b = yolAnahtari(kok)
+  return a === b || a.startsWith(b + '/')
+}
+
+/** Ana klasörde '', worktree'de worktree adı, başka alt klasörde göreli yol. */
+export function calismaYeriAdi(yol: string, kok: string): string {
+  if (!yol || yolAnahtari(yol) === yolAnahtari(kok)) return ''
+  const duz = yol.replace(/\\/g, '/')
+  const worktree = /\/\.claude\/worktrees\/([^/]+)/i.exec(duz)
+  if (worktree?.[1]) return worktree[1]
+  return duz.slice(kok.replace(/\\/g, '/').replace(/\/+$/, '').length + 1)
+}
+
+/** Claude Code'un ~/.claude/projects altındaki klasör adı: harf ve rakam dışı her karakter '-'. */
+export function projeKlasorAdi(kok: string): string {
+  return kok.replace(/[^a-zA-Z0-9]/g, '-')
+}
+
+export function sonParca(yol: string): string {
+  const parcalar = yol.split(/[\\/]/).filter(Boolean)
+  return parcalar[parcalar.length - 1] ?? ''
+}
+
+// ---------------------------------------------------------------- JSON parçaları
+
+function bosluguAtla(metin: string, i: number): number {
+  while (i < metin.length) {
+    const c = metin.charCodeAt(i)
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break
+    i++
+  }
+  return i
+}
+
+/**
+ * metin[i]'de başlayan JSON değerinin bittiği yerin bir sonrası; değer metnin sonunda
+ * kesikse -1. Dizgelerdeki kaçışları ve iç içe parantezleri gözetir.
+ */
+export function jsonDegerSonu(metin: string, i: number): number {
+  const c = metin.charCodeAt(i)
+  if (c === 34) {
+    for (let j = i + 1; j < metin.length; j++) {
+      const d = metin.charCodeAt(j)
+      if (d === 92) {
+        j++
+        continue
+      }
+      if (d === 34) return j + 1
+    }
+    return -1
+  }
+  if (c === 123 || c === 91) {
+    let derinlik = 0
+    for (let j = i; j < metin.length; j++) {
+      const d = metin.charCodeAt(j)
+      if (d === 34) {
+        j++
+        while (j < metin.length) {
+          const k = metin.charCodeAt(j)
+          if (k === 92) {
+            j += 2
+            continue
+          }
+          if (k === 34) break
+          j++
+        }
+        if (j >= metin.length) return -1
+        continue
+      }
+      if (d === 123 || d === 91) derinlik++
+      else if (d === 125 || d === 93) {
+        derinlik--
+        if (derinlik === 0) return j + 1
+      }
+    }
+    return -1
+  }
+  // sayı, true, false, null
+  let j = i
+  while (j < metin.length) {
+    const d = metin.charCodeAt(j)
+    const sayiMi = (d >= 48 && d <= 57) || d === 45 || d === 43 || d === 46 || d === 69 || d === 101
+    const harfMi = d >= 97 && d <= 122
+    if (!sayiMi && !harfMi) break
+    j++
+  }
+  if (j === i || j >= metin.length) return -1
+  return j
+}
+
+/**
+ * Bir JSON nesnesinin baştan okunabilen üst düzey alanları (ham JSON metni olarak).
+ * `dur` anahtarına gelince durur ve `durdu` true olur; metin kesikse yarım kalan alandan önce durur.
+ */
+export function ustDuzeyAlanlar(metin: string, dur?: string): { alanlar: Map<string, string>; durdu: boolean } {
+  const alanlar = new Map<string, string>()
+  let i = bosluguAtla(metin, 0)
+  if (metin[i] !== '{') return { alanlar, durdu: false }
+  i++
+  while (i < metin.length) {
+    i = bosluguAtla(metin, i)
+    if (metin[i] !== '"') break
+    const anahtarSonu = jsonDegerSonu(metin, i)
+    if (anahtarSonu < 0) break
+    let anahtar: string
+    try {
+      anahtar = JSON.parse(metin.slice(i, anahtarSonu)) as string
+    } catch {
+      break
+    }
+    i = bosluguAtla(metin, anahtarSonu)
+    if (metin[i] !== ':') break
+    i = bosluguAtla(metin, i + 1)
+    if (anahtar === dur) return { alanlar, durdu: true }
+    const degerSonu = jsonDegerSonu(metin, i)
+    if (degerSonu < 0) break
+    alanlar.set(anahtar, metin.slice(i, degerSonu))
+    i = bosluguAtla(metin, degerSonu)
+    if (metin[i] === ',') {
+      i++
+      continue
+    }
+    break
+  }
+  return { alanlar, durdu: false }
+}
+
+/**
+ * Metinde `"anahtar":` deseninin son geçtiği yerdeki değer (önünde ',' ya da '{' olan; dizge içindeki
+ * kaçışlı geçişler sayılmaz). Bulunamazsa ya da değer kesikse undefined.
+ */
+export function sonDeger(metin: string, anahtar: string): unknown {
+  const desen = `"${anahtar}":`
+  let i = metin.lastIndexOf(desen)
+  while (i > 0) {
+    const once = metin[i - 1]
+    if (once === ',' || once === '{') {
+      const bas = bosluguAtla(metin, i + desen.length)
+      const son = jsonDegerSonu(metin, bas)
+      if (son < 0) return undefined
+      try {
+        return JSON.parse(metin.slice(bas, son))
+      } catch {
+        return undefined
+      }
+    }
+    i = metin.lastIndexOf(desen, i - 1)
+  }
+  return undefined
+}
+
+function metinDegeri(deger: unknown): string {
+  return typeof deger === 'string' ? deger : ''
+}
+
+function sayiDegeri(deger: unknown): number {
+  return typeof deger === 'number' && Number.isFinite(deger) ? deger : 0
+}
+
+// ---------------------------------------------------------------- masaüstü kaydı
+
+/** Büyük kayıtlarda yalnız kuyruktaki (büyük alandan sonraki) alanlar. */
+const KUYRUK_ALANLARI = [
+  'postTurnSummary',
+  'postTurnSummaryFor',
+  'lastAssistantUuid',
+  'lastAssistantCliSessionId',
+  'lastTurnCutShort',
+  'errorAt',
+  'turnOpenAt',
+]
+
+export function masaustuOzetiYap(id: string, al: (anahtar: string) => unknown): MasaustuOzeti | null {
+  const cwd = metinDegeri(al('cwd'))
+  const klasor = metinDegeri(al('originCwd')) || cwd
+  if (!klasor) return null
+  const cli = metinDegeri(al('cliSessionId'))
+  const hamOzet = al('postTurnSummary')
+  const ozet = hamOzet !== null && typeof hamOzet === 'object' ? (hamOzet as Record<string, unknown>) : null
+  const ozetKimin = metinDegeri(al('postTurnSummaryFor'))
+  const sonAsistan = metinDegeri(al('lastAssistantUuid'))
+  return {
+    id,
+    cli,
+    sonCli: metinDegeri(al('lastAssistantCliSessionId')) || cli,
+    klasor,
+    calisma: cwd || klasor,
+    baslik: metinDegeri(al('title')).trim(),
+    arsiv: al('isArchived') === true,
+    sonEtkinlik: sayiDegeri(al('lastActivityAt')) || sayiDegeri(al('createdAt')),
+    kategori: ozet ? metinDegeri(ozet.status_category) : '',
+    ozetAyrinti: ozet ? metinDegeri(ozet.status_detail).trim() : '',
+    gereken: ozet ? metinDegeri(ozet.needs_action).trim() : '',
+    ozetGuncel: ozet !== null && ozetKimin !== '' && ozetKimin === sonAsistan,
+    turAcik: typeof al('turnOpenAt') === 'number',
+    hata: typeof al('errorAt') === 'number',
+    kesik: al('lastTurnCutShort') === true,
+  }
+}
+
+/** Baş ve kuyruk parçalarından özet; baş parçası büyük alana ulaşmadan bittiyse null (tamamı okunmalı). */
+export function masaustuParcalarindanOzet(id: string, bas: string, kuyruk: string): MasaustuOzeti | null {
+  const { alanlar, durdu } = ustDuzeyAlanlar(bas, 'remoteMcpServersConfig')
+  if (!durdu) return null
+  return masaustuOzetiYap(id, anahtar => {
+    const ham = alanlar.get(anahtar)
+    if (ham !== undefined) {
+      try {
+        return JSON.parse(ham)
+      } catch {
+        return undefined
+      }
+    }
+    return KUYRUK_ALANLARI.includes(anahtar) ? sonDeger(kuyruk, anahtar) : undefined
+  })
+}
+
+async function masaustuKaydiniOku(
+  okuyucu: Okuyucu,
+  yol: string,
+  id: string,
+  boyut: number,
+): Promise<{ ozet: MasaustuOzeti | null; okuma: number }> {
+  if (boyut > TAM_OKUMA_SINIRI) {
+    const bas = await okuyucu.oku(yol, { bas: 0, uzunluk: BAS_UZUNLUGU })
+    const kuyruk = await okuyucu.oku(yol, { bas: Math.max(0, boyut - KUYRUK_UZUNLUGU), uzunluk: KUYRUK_UZUNLUGU })
+    const ozet = masaustuParcalarindanOzet(id, bas, kuyruk)
+    if (ozet || boyut > AZAMI_OKUMA) return { ozet, okuma: 2 }
+    const nesne = JSON.parse(await okuyucu.oku(yol)) as Record<string, unknown>
+    return { ozet: masaustuOzetiYap(id, k => nesne[k]), okuma: 3 }
+  }
+  const nesne = JSON.parse(await okuyucu.oku(yol)) as Record<string, unknown>
+  return { ozet: masaustuOzetiYap(id, k => nesne[k]), okuma: 1 }
+}
+
+// ---------------------------------------------------------------- canlı kayıtlar
+
+export function canliKaydiCoz(metin: string): CanliKayit | null {
+  let nesne: Record<string, unknown>
+  try {
+    nesne = JSON.parse(metin) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  const pid = sayiDegeri(nesne.pid)
+  const oturum = metinDegeri(nesne.sessionId)
+  if (!pid || !oturum) return null
+  return {
+    pid,
+    oturum,
+    klasor: metinDegeri(nesne.cwd),
+    giris: metinDegeri(nesne.entrypoint),
+    masaustuKimligi: metinDegeri(nesne.hostSessionId),
+    durum: metinDegeri(nesne.status) || 'idle',
+    ad: metinDegeri(nesne.name).trim(),
+    guncellendi: sayiDegeri(nesne.statusUpdatedAt) || sayiDegeri(nesne.updatedAt),
+  }
+}
+
+/** `tasklist /FO CSV /NH` ya da `ps -A -o pid=` çıktısındaki süreç kimlikleri. */
+export function pidleriCoz(cikti: string): Set<number> {
+  const pidler = new Set<number>()
+  for (const satir of cikti.split(/\r?\n/)) {
+    const csv = /^"[^"]*","(\d+)"/.exec(satir)
+    if (csv?.[1]) {
+      pidler.add(Number(csv[1]))
+      continue
+    }
+    const duz = /^\s*(\d+)\s*$/.exec(satir)
+    if (duz?.[1]) pidler.add(Number(duz[1]))
+  }
+  return pidler
+}
+
+// ---------------------------------------------------------------- transkript
+
+type TranskriptSatiri = {
+  type?: unknown
+  entrypoint?: unknown
+  cwd?: unknown
+  isMeta?: unknown
+  isSidechain?: unknown
+  customTitle?: unknown
+  aiTitle?: unknown
+  summary?: unknown
+  lastPrompt?: unknown
+  message?: { content?: unknown; stop_reason?: unknown }
+}
+
+/**
+ * Giriş noktası (entrypoint) her mesaj satırında yazılır; satır bütün olmasa da düz metinde aranır.
+ * Kaçışlı geçişler (\"entrypoint\":\"…\") desene uymaz.
+ */
+function girisNoktalari(metin: string): string[] {
+  return [...metin.matchAll(/"entrypoint":"([A-Za-z0-9_.-]+)"/g)].map(m => m[1] ?? '').filter(Boolean)
+}
+
+function klasorleriBul(metin: string): string[] {
+  const sonuc: string[] = []
+  for (const m of metin.matchAll(/"cwd":("(?:[^"\\]|\\.)*")/g)) {
+    try {
+      const deger = JSON.parse(m[1] ?? '""') as unknown
+      if (typeof deger === 'string' && deger) sonuc.push(deger)
+    } catch {
+      // bozuk kaçış: atla
+    }
+  }
+  return sonuc
+}
+
+function satirlariCoz(metin: string, basKesik: boolean, sonKesik: boolean): TranskriptSatiri[] {
+  const satirlar = metin.split('\n')
+  if (basKesik) satirlar.shift()
+  if (sonKesik) satirlar.pop()
+  const sonuc: TranskriptSatiri[] = []
+  for (const satir of satirlar) {
+    if (!satir.trim()) continue
+    try {
+      const nesne = JSON.parse(satir) as unknown
+      if (nesne !== null && typeof nesne === 'object') sonuc.push(nesne as TranskriptSatiri)
+    } catch {
+      // yarım satır: atla
+    }
+  }
+  return sonuc
+}
+
+function basligiBul(satir: TranskriptSatiri): string {
+  if (satir.type === 'custom-title') return metinDegeri(satir.customTitle).trim()
+  if (satir.type === 'ai-title') return metinDegeri(satir.aiTitle).trim()
+  if (satir.type === 'summary') return metinDegeri(satir.summary).trim()
+  return ''
+}
+
+function istemMetni(icerik: unknown): string {
+  if (typeof icerik === 'string') return icerik
+  if (Array.isArray(icerik)) {
+    for (const blok of icerik) {
+      if (blok && typeof blok === 'object' && (blok as { type?: unknown }).type === 'text') {
+        return metinDegeri((blok as { text?: unknown }).text)
+      }
+    }
+  }
+  return ''
+}
+
+/** Asistan yanıtındaki son metin bloğu. */
+function sonMetin(icerik: unknown): string {
+  if (typeof icerik === 'string') return icerik
+  if (!Array.isArray(icerik)) return ''
+  for (let i = icerik.length - 1; i >= 0; i--) {
+    const blok: unknown = icerik[i]
+    if (blok && typeof blok === 'object' && (blok as { type?: unknown }).type === 'text') {
+      return metinDegeri((blok as { text?: unknown }).text)
+    }
+  }
+  return ''
+}
+
+function aracSonucuMu(icerik: unknown): boolean {
+  return (
+    Array.isArray(icerik) &&
+    icerik.some(blok => blok && typeof blok === 'object' && (blok as { type?: unknown }).type === 'tool_result')
+  )
+}
+
+/** Kullanıcının yazdığı gerçek istem mi (komut kalıbı, araç sonucu, meta satırı değil). */
+function gercekIstemMi(satir: TranskriptSatiri): boolean {
+  if (satir.type !== 'user' || satir.isMeta === true || satir.isSidechain === true) return false
+  const icerik = satir.message?.content
+  if (aracSonucuMu(icerik)) return false
+  const metin = istemMetni(icerik).trim()
+  return metin !== '' && !metin.startsWith('<')
+}
+
+export function transkriptBasiniCoz(
+  metin: string,
+  tamMi: boolean,
+): { giris: string; klasor: string; ilkIstem: string; baslik: string; hesap: string } {
+  let giris = ''
+  let klasor = ''
+  let ilkIstem = ''
+  let baslik = ''
+  let hesap = ''
+  for (const satir of satirlariCoz(metin, false, !tamMi)) {
+    if (!giris) giris = metinDegeri(satir.entrypoint)
+    if (!klasor) klasor = metinDegeri(satir.cwd)
+    if (!hesap && satir.type === 'session-owner') hesap = metinDegeri((satir as { accountUuid?: unknown }).accountUuid)
+    if (!ilkIstem && gercekIstemMi(satir)) ilkIstem = istemMetni(satir.message?.content).trim().replace(/\s+/g, ' ').slice(0, 120)
+    baslik = basligiBul(satir) || baslik
+  }
+  return { giris, klasor, ilkIstem, baslik, hesap }
+}
+
+/**
+ * Terminal oturumunun son durumu. Tamamlandı yalnız son tur olağan biçimde bittiyse ve son yanıt
+ * soru ile bitmiyorsa; yarıda kalan, soru soran ya da yanıtsız kalan oturum bekliyor sayılır.
+ */
+export function transkriptSonunuCoz(
+  metin: string,
+  bastanMi: boolean,
+): { durum: OturumDurumu; ayrinti: string; baslik: string; sonIstem: string; klasor: string; mesajVar: boolean } {
+  const satirlar = satirlariCoz(metin, !bastanMi, false)
+  let baslik = ''
+  let sonIstem = ''
+  let klasor = ''
+  for (const satir of satirlar) {
+    baslik = basligiBul(satir) || baslik
+    if (satir.type === 'last-prompt') sonIstem = metinDegeri(satir.lastPrompt).trim().replace(/\s+/g, ' ').slice(0, 120) || sonIstem
+    klasor = metinDegeri(satir.cwd) || klasor
+  }
+  const sonuc = (durum: OturumDurumu, ayrinti: string, mesajVar = true) => ({ durum, ayrinti, baslik, sonIstem, klasor, mesajVar })
+  for (let i = satirlar.length - 1; i >= 0; i--) {
+    const satir = satirlar[i]
+    if (!satir || satir.isSidechain === true) continue
+    if (satir.type === 'assistant') {
+      const neden = metinDegeri(satir.message?.stop_reason)
+      if (neden === 'end_turn' || neden === 'stop_sequence') {
+        const yanit = sonMetin(satir.message?.content).trim()
+        return /[?？]\s*$/.test(yanit) ? sonuc('bekliyor', 'Soru sordu, yanıt bekliyor') : sonuc('tamamlandi', '')
+      }
+      if (neden === 'max_tokens') return sonuc('bekliyor', 'Yanıt sınıra takıldı')
+      return sonuc('bekliyor', 'Tur yarıda kaldı')
+    }
+    if (satir.type === 'user' && satir.isMeta !== true) {
+      const icerik = satir.message?.content
+      if (/\[Request interrupted by user/.test(istemMetni(icerik))) return sonuc('bekliyor', 'Kullanıcı durdurdu')
+      if (aracSonucuMu(icerik)) return sonuc('bekliyor', 'Tur yarıda kaldı')
+      if (gercekIstemMi(satir)) return sonuc('bekliyor', 'Son mesaj yanıtsız')
+    }
+  }
+  return sonuc('bekliyor', 'Mesaj yok', false)
+}
+
+/**
+ * Önce kuyruk okunur: giriş noktası orada bulunur (ilk satırlar 40 KB'ı aşan ekler olabildiğinden
+ * baş kısım güvenilmez). Masaüstü transkripti burada biter; terminal oturumunun durumu aynı kuyruktan,
+ * ilk istemi bir kerelik baş okumasından çıkar.
+ */
+async function transkriptiOku(
+  okuyucu: Okuyucu,
+  yol: string,
+  boyut: number,
+  eski: TranskriptOzeti | undefined,
+): Promise<{ ozet: TranskriptOzeti; okuma: number }> {
+  let okuma = 1
+  const bastanMi = boyut <= TRANSKRIPT_KUYRUK
+  const kuyruk = await okuyucu.oku(
+    yol,
+    bastanMi ? undefined : { bas: boyut - TRANSKRIPT_KUYRUK, uzunluk: TRANSKRIPT_KUYRUK },
+  )
+  let giris = eski?.giris && eski.giris !== '?' ? eski.giris : (girisNoktalari(kuyruk).at(-1) ?? '')
+  let klasor = eski?.klasor || (klasorleriBul(kuyruk).at(-1) ?? '')
+  let ilkIstem = eski?.ilkIstem ?? ''
+  let baslik = eski?.baslik ?? ''
+  let hesap = eski?.hesap ?? ''
+  if (!giris && !bastanMi) {
+    const bas = await okuyucu.oku(yol, { bas: 0, uzunluk: Math.min(boyut, TRANSKRIPT_GENIS_BAS) })
+    okuma++
+    giris = girisNoktalari(bas)[0] ?? ''
+    klasor = klasor || (klasorleriBul(bas)[0] ?? '')
+  }
+  giris = giris || '?'
+  const masaustuOzeti = (g: string): { ozet: TranskriptOzeti; okuma: number } => ({
+    ozet: { giris: g, klasor, baslik, ilkIstem, sonIstem: '', hesap, durum: '', ayrinti: '', mesajVar: false },
+    okuma,
+  })
+  if (!TERMINAL_GIRISLERI.has(giris)) return masaustuOzeti(giris)
+  if (kuyruk.includes(MASAUSTU_ISARETI)) return masaustuOzeti(MASAUSTU_CLI)
+  if (!eski || !TERMINAL_GIRISLERI.has(eski.giris)) {
+    const tamMi = boyut <= TRANSKRIPT_BAS
+    const bas = await okuyucu.oku(yol, tamMi ? undefined : { bas: 0, uzunluk: TRANSKRIPT_BAS })
+    okuma++
+    if (bas.includes(MASAUSTU_ISARETI)) return masaustuOzeti(MASAUSTU_CLI)
+    const cozum = transkriptBasiniCoz(bas, tamMi)
+    ilkIstem = cozum.ilkIstem
+    baslik = cozum.baslik || baslik
+    klasor = klasor || cozum.klasor
+    hesap = cozum.hesap || hesap
+  }
+  let son = transkriptSonunuCoz(kuyruk, bastanMi)
+  if (!son.mesajVar && !bastanMi) {
+    // Son satırlar büyük eklerse mesaj satırı 64 KB'ın gerisinde kalır: daha geniş bir kuyruk okunur.
+    const genisBastan = boyut <= TRANSKRIPT_GENIS_KUYRUK
+    const genis = await okuyucu.oku(
+      yol,
+      genisBastan ? undefined : { bas: boyut - TRANSKRIPT_GENIS_KUYRUK, uzunluk: TRANSKRIPT_GENIS_KUYRUK },
+    )
+    okuma++
+    if (genis.includes(MASAUSTU_ISARETI)) return masaustuOzeti(MASAUSTU_CLI)
+    son = transkriptSonunuCoz(genis, genisBastan)
+  }
+  return {
+    ozet: {
+      giris,
+      klasor: klasor || son.klasor,
+      baslik: son.baslik || baslik,
+      ilkIstem,
+      sonIstem: son.sonIstem || eski?.sonIstem || '',
+      hesap,
+      durum: son.durum,
+      ayrinti: son.ayrinti,
+      mesajVar: son.mesajVar || ilkIstem !== '',
+    },
+    okuma,
+  }
+}
+
+// ---------------------------------------------------------------- durum kararları
+
+function masaustuDurumu(
+  k: MasaustuOzeti,
+  canli: CanliKayit | undefined,
+  bekleyenGirdi: boolean,
+): { durum: OturumDurumu; ayrinti: string } {
+  if (canli?.durum === 'busy') return { durum: 'calisiyor', ayrinti: 'Şu an çalışıyor' }
+  if (canli?.durum === 'waiting') return { durum: 'bekliyor', ayrinti: 'Onay ya da yanıt bekliyor' }
+  if (bekleyenGirdi) return { durum: 'bekliyor', ayrinti: 'Gönderilmemiş bir mesaj var' }
+  if (!canli && k.turAcik) return { durum: 'bekliyor', ayrinti: 'Tur yarıda kaldı' }
+  if (k.ozetGuncel && k.kategori === 'completed') return { durum: 'tamamlandi', ayrinti: k.ozetAyrinti }
+  if (k.ozetGuncel && k.kategori === 'review_ready') {
+    return { durum: 'bekliyor', ayrinti: k.gereken || k.ozetAyrinti || 'İncelemenizi bekliyor' }
+  }
+  if (k.ozetGuncel && k.kategori === 'blocked') {
+    return { durum: 'bekliyor', ayrinti: k.gereken || k.ozetAyrinti || 'Sizi bekliyor' }
+  }
+  if (k.hata) return { durum: 'bekliyor', ayrinti: 'Hata ile durdu' }
+  if (k.kesik) return { durum: 'bekliyor', ayrinti: 'Yarıda kesildi' }
+  if (k.ozetGuncel) return { durum: 'bekliyor', ayrinti: k.gereken || k.ozetAyrinti }
+  return { durum: 'bekliyor', ayrinti: k.kategori ? 'Son turun özeti henüz yok' : 'Durum bilgisi yok' }
+}
+
+function terminalDurumu(t: TranskriptOzeti, canli: CanliKayit | undefined): { durum: OturumDurumu; ayrinti: string } {
+  if (canli?.durum === 'busy') return { durum: 'calisiyor', ayrinti: 'Şu an çalışıyor' }
+  if (canli?.durum === 'waiting') return { durum: 'bekliyor', ayrinti: 'Onay ya da yanıt bekliyor' }
+  return { durum: t.durum || 'bekliyor', ayrinti: t.ayrinti }
+}
+
+function hataMetni(hata: unknown): string {
+  const metin = hata instanceof Error ? hata.message : String(hata)
+  return metin.length > 160 ? `${metin.slice(0, 157)}…` : metin
+}
+
+// ---------------------------------------------------------------- tarama
+
+type Is = { oncelik: number; degisim: number; calistir: () => Promise<number> }
+
+/**
+ * Bir tarama adımı: klasörleri listeler, değişmiş dosyalardan en çok `okumaButcesi` kadarını okur
+ * (önce çalışan oturumlar, sonra en yeniler), önbelleği günceller ve seçili projenin listesini kurar.
+ * `kalanIs` > 0 ise ilk tarama sürüyor demektir: adım yeniden çağrılır.
+ */
+export async function tara(
+  okuyucu: Okuyucu,
+  ortam: TaramaOrtami,
+  onbellek: Onbellek,
+  okumaButcesi: number,
+): Promise<TaramaSonucu> {
+  const { ayrac } = ortam
+  const hatalar: string[] = []
+  const isler: Is[] = []
+  let degisti = false
+
+  // 1) Çalışan oturumların kayıt dosyaları
+  const canlilar: CanliKayit[] = []
+  let bilinmeyenPid = false
+  const oturumKlasoru = canliKayitKlasoru(ortam)
+  try {
+    for (const g of await okuyucu.listele(oturumKlasoru)) {
+      if (g.tur !== 'dosya' || !g.ad.endsWith('.json')) continue
+      try {
+        const kayit = canliKaydiCoz(await okuyucu.oku(birlestir(ayrac, oturumKlasoru, g.ad)))
+        if (!kayit) continue
+        if (ortam.canliPidler === null || ortam.canliPidler.has(kayit.pid)) canlilar.push(kayit)
+        else bilinmeyenPid = true
+      } catch {
+        // dosya o an yazılıyor ya da silindi: bu adımda atla
+      }
+    }
+  } catch (hata) {
+    hatalar.push(`Çalışan oturum kayıtları okunamadı (${oturumKlasoru}): ${hataMetni(hata)}`)
+  }
+  const canliMasaustu = new Map<string, CanliKayit>()
+  const canliOturum = new Map<string, CanliKayit>()
+  for (const k of canlilar) {
+    if (k.masaustuKimligi) canliMasaustu.set(k.masaustuKimligi, k)
+    canliOturum.set(k.oturum, k)
+  }
+
+  // 2) Masaüstü kayıtları: her hesap ve kuruluş klasörü
+  const masaustuAnahtarlari: { anahtar: string; hesap: string }[] = []
+  const bekleyenGirdi = new Set<string>()
+  if (ortam.masaustuKlasoru) {
+    let hesaplar: DosyaGirdisi[] = []
+    try {
+      hesaplar = await okuyucu.listele(ortam.masaustuKlasoru)
+    } catch (hata) {
+      hatalar.push(`Masaüstü oturum kayıtları okunamadı (${ortam.masaustuKlasoru}): ${hataMetni(hata)}`)
+    }
+    for (const hesap of hesaplar) {
+      if (hesap.tur !== 'klasor') continue
+      const hesapYolu = birlestir(ayrac, ortam.masaustuKlasoru, hesap.ad)
+      let orglar: DosyaGirdisi[] = []
+      try {
+        orglar = await okuyucu.listele(hesapYolu)
+      } catch (hata) {
+        hatalar.push(`Hesap klasörü okunamadı (${hesap.ad}): ${hataMetni(hata)}`)
+        continue
+      }
+      for (const org of orglar) {
+        if (org.tur !== 'klasor') continue
+        const orgYolu = birlestir(ayrac, hesapYolu, org.ad)
+        let dosyalar: DosyaGirdisi[]
+        try {
+          dosyalar = await okuyucu.listele(orgYolu)
+        } catch (hata) {
+          hatalar.push(`Kuruluş klasörü okunamadı (${hesap.ad}/${org.ad}): ${hataMetni(hata)}`)
+          continue
+        }
+        const onek = `${hesap.ad}/${org.ad}/`
+
+        // Arşivlenmiş oturumların dizini: bunların kayıtları hiç okunmaz.
+        let arsiv = new Set<string>()
+        const dizin = dosyalar.find(d => d.tur === 'dosya' && d.ad === 'archived-sessions.idx')
+        const eskiDizin = onbellek.arsiv[onek]
+        if (!dizin) {
+          if (eskiDizin) {
+            delete onbellek.arsiv[onek]
+            degisti = true
+          }
+        } else if (eskiDizin && eskiDizin.m === dizin.degisim && eskiDizin.s === dizin.boyut) {
+          arsiv = new Set(eskiDizin.idler)
+        } else {
+          try {
+            const nesne = JSON.parse(await okuyucu.oku(birlestir(ayrac, orgYolu, dizin.ad))) as { archived?: unknown }
+            const idler = Array.isArray(nesne.archived) ? nesne.archived.filter((x): x is string => typeof x === 'string') : []
+            onbellek.arsiv[onek] = { m: dizin.degisim, s: dizin.boyut, idler }
+            degisti = true
+            arsiv = new Set(idler)
+          } catch {
+            arsiv = new Set(eskiDizin?.idler ?? [])
+          }
+        }
+
+        // Kapanırken gönderilemeyen mesajı olan oturumlar.
+        if (dosyalar.some(d => d.tur === 'klasor' && d.ad === 'waiting-input')) {
+          try {
+            for (const d of await okuyucu.listele(birlestir(ayrac, orgYolu, 'waiting-input'))) {
+              if (d.tur === 'dosya' && /^local_[^.]+\.json$/.test(d.ad)) bekleyenGirdi.add(d.ad.slice(0, -5))
+            }
+          } catch {
+            // bekleyen mesaj bilgisi yoksa durum yine özetten okunur
+          }
+        }
+
+        const gorulen = new Set<string>()
+        const gorulenArsiv = new Set<string>()
+        for (const d of dosyalar) {
+          if (d.tur !== 'dosya' || !/^local_[^.]+\.json$/.test(d.ad)) continue
+          const id = d.ad.slice(0, -5)
+          if (arsiv.has(id)) {
+            // Arşivlenmiş: listelenmez; yalnız terminal kimliği (transkriptini ayıklamak için) okunur.
+            const anahtar = onek + d.ad
+            gorulenArsiv.add(anahtar)
+            const eski = onbellek.arsivCli[anahtar]
+            if (eski && eski.m === d.degisim && eski.s === d.boyut) continue
+            const yol = birlestir(ayrac, orgYolu, d.ad)
+            isler.push({
+              oncelik: 2,
+              degisim: d.degisim,
+              calistir: async () => {
+                let cli = eski?.cli ?? ''
+                let son = eski?.son ?? 0
+                try {
+                  const bas = await okuyucu.oku(yol, { bas: 0, uzunluk: ARSIV_BAS_UZUNLUGU })
+                  const { alanlar } = ustDuzeyAlanlar(bas)
+                  const hamCli = alanlar.get('cliSessionId')
+                  const degerCli: unknown = hamCli === undefined ? undefined : JSON.parse(hamCli)
+                  cli = typeof degerCli === 'string' ? degerCli : cli
+                  const hamSon = alanlar.get('lastActivityAt')
+                  const degerSon: unknown = hamSon === undefined ? undefined : JSON.parse(hamSon)
+                  son = typeof degerSon === 'number' ? degerSon : son
+                } catch {
+                  // okunamadı: eski değer kalır
+                }
+                onbellek.arsivCli[anahtar] = { m: d.degisim, s: d.boyut, cli, son }
+                degisti = true
+                return 1
+              },
+            })
+            continue
+          }
+          const anahtar = onek + d.ad
+          gorulen.add(anahtar)
+          masaustuAnahtarlari.push({ anahtar, hesap: hesap.ad })
+          const eski = onbellek.masaustu[anahtar]
+          if (eski && eski.m === d.degisim && eski.s === d.boyut) continue
+          const yol = birlestir(ayrac, orgYolu, d.ad)
+          isler.push({
+            oncelik: canliMasaustu.has(id) ? 0 : 1,
+            degisim: d.degisim,
+            calistir: async () => {
+              try {
+                const { ozet, okuma } = await masaustuKaydiniOku(okuyucu, yol, id, d.boyut)
+                onbellek.masaustu[anahtar] = { m: d.degisim, s: d.boyut, o: ozet }
+                degisti = true
+                return okuma
+              } catch {
+                // Uygulama dosyayı o an yeniden yazıyor olabilir: eski özet kalır, dosya değişince yeniden okunur.
+                onbellek.masaustu[anahtar] = { m: d.degisim, s: d.boyut, o: eski?.o ?? null }
+                degisti = true
+                return 1
+              }
+            },
+          })
+        }
+        for (const anahtar of Object.keys(onbellek.masaustu)) {
+          if (anahtar.startsWith(onek) && !gorulen.has(anahtar)) {
+            delete onbellek.masaustu[anahtar]
+            degisti = true
+          }
+        }
+        for (const anahtar of Object.keys(onbellek.arsivCli)) {
+          if (anahtar.startsWith(onek) && !gorulenArsiv.has(anahtar)) {
+            delete onbellek.arsivCli[anahtar]
+            degisti = true
+          }
+        }
+      }
+    }
+  }
+
+  // 3) Terminal transkriptleri: yalnız bu projenin ve worktree'lerinin klasörleri
+  const transkriptAnahtarlari: string[] = []
+  const projelerKlasoru = birlestir(ayrac, ortam.claudeKlasoru, 'projects')
+  const projeAdi = projeKlasorAdi(ortam.projeKoku).toLowerCase()
+  let projeKlasorleri: DosyaGirdisi[] = []
+  try {
+    projeKlasorleri = await okuyucu.listele(projelerKlasoru)
+  } catch (hata) {
+    hatalar.push(`Terminal oturumları okunamadı (${projelerKlasoru}): ${hataMetni(hata)}`)
+  }
+  for (const pk of projeKlasorleri) {
+    if (pk.tur !== 'klasor') continue
+    const ad = pk.ad.toLowerCase()
+    if (ad !== projeAdi && !ad.startsWith(`${projeAdi}--claude-worktrees-`)) continue
+    const pkYolu = birlestir(ayrac, projelerKlasoru, pk.ad)
+    let dosyalar: DosyaGirdisi[]
+    try {
+      dosyalar = await okuyucu.listele(pkYolu)
+    } catch (hata) {
+      hatalar.push(`Transkript klasörü okunamadı (${pk.ad}): ${hataMetni(hata)}`)
+      continue
+    }
+    const onek = `${pk.ad}/`
+    const gorulen = new Set<string>()
+    for (const d of dosyalar) {
+      if (d.tur !== 'dosya' || !d.ad.endsWith('.jsonl')) continue
+      const anahtar = onek + d.ad
+      gorulen.add(anahtar)
+      transkriptAnahtarlari.push(anahtar)
+      const eski = onbellek.transkript[anahtar]
+      if (eski && eski.m === d.degisim && eski.s === d.boyut) continue
+      if (eski && eski.o.giris && !TERMINAL_GIRISLERI.has(eski.o.giris)) {
+        // Giriş noktası değişmez: masaüstü transkripti yeniden okunmaz.
+        onbellek.transkript[anahtar] = { m: d.degisim, s: d.boyut, o: eski.o }
+        degisti = true
+        continue
+      }
+      const yol = birlestir(ayrac, pkYolu, d.ad)
+      isler.push({
+        oncelik: 3,
+        degisim: d.degisim,
+        calistir: async () => {
+          try {
+            const { ozet, okuma } = await transkriptiOku(okuyucu, yol, d.boyut, eski?.o)
+            onbellek.transkript[anahtar] = { m: d.degisim, s: d.boyut, o: ozet }
+            degisti = true
+            return okuma
+          } catch {
+            return 1
+          }
+        },
+      })
+    }
+    for (const anahtar of Object.keys(onbellek.transkript)) {
+      if (anahtar.startsWith(onek) && !gorulen.has(anahtar)) {
+        delete onbellek.transkript[anahtar]
+        degisti = true
+      }
+    }
+  }
+
+  // 4) Değişmiş dosyaları bütçe kadar oku
+  isler.sort((a, b) => a.oncelik - b.oncelik || b.degisim - a.degisim)
+  let harcanan = 0
+  let yapilan = 0
+  for (const is of isler) {
+    if (harcanan >= okumaButcesi) break
+    harcanan += await is.calistir()
+    yapilan++
+  }
+
+  // 5) Seçili projenin listesi
+  const kok = ortam.projeKoku
+  const buCanli = canliOturum.get(ortam.buOturumKimligi)
+  const buMasaustu = buCanli?.masaustuKimligi ?? ''
+  let buHesap = ''
+  for (const { anahtar, hesap } of masaustuAnahtarlari) {
+    const k = onbellek.masaustu[anahtar]?.o
+    if (k && ((buMasaustu !== '' && k.id === buMasaustu) || k.cli === ortam.buOturumKimligi)) {
+      buHesap = hesap
+      break
+    }
+  }
+
+  const satirlar: OturumSatiri[] = []
+  const masaustuClileri = new Set<string>()
+  for (const { anahtar, hesap } of masaustuAnahtarlari) {
+    const k = onbellek.masaustu[anahtar]?.o
+    if (!k) continue
+    if (k.cli) masaustuClileri.add(k.cli)
+    if (k.sonCli) masaustuClileri.add(k.sonCli)
+    if (k.arsiv || !projeIcinde(k.klasor, kok)) continue
+    const canli = canliMasaustu.get(k.id)
+    const { durum, ayrinti } = masaustuDurumu(k, canli, bekleyenGirdi.has(k.id))
+    satirlar.push({
+      anahtar: `m:${k.id}`,
+      kaynak: 'masaustu',
+      baslik: k.baslik || canli?.ad || 'Başlıksız oturum',
+      durum,
+      ayrinti,
+      hesapKimligi: hesap,
+      buHesap: buHesap !== '' && hesap === buHesap,
+      masaustuKimligi: k.id,
+      cliKimligi: k.sonCli || k.cli,
+      calismaKlasoru: k.calisma,
+      sonEtkinlik: Math.max(k.sonEtkinlik, canli?.guncellendi ?? 0),
+      calismaYeri: calismaYeriAdi(k.calisma, kok),
+      buOturum: (buMasaustu !== '' && k.id === buMasaustu) || k.cli === ortam.buOturumKimligi,
+      ortakHesaplar: [],
+      esAnahtarlar: [],
+    })
+  }
+  const birlesik = konusmayaGoreBirlestir(satirlar, onbellek.arsivCli)
+  satirlar.length = 0
+  satirlar.push(...birlesik)
+  for (const k of canlilar) {
+    if (k.masaustuKimligi) masaustuClileri.add(k.oturum)
+  }
+  for (const { cli } of Object.values(onbellek.arsivCli)) {
+    if (cli) masaustuClileri.add(cli)
+  }
+
+  const gorulenTerminal = new Set<string>()
+  for (const anahtar of transkriptAnahtarlari) {
+    const girdi = onbellek.transkript[anahtar]
+    if (!girdi || !TERMINAL_GIRISLERI.has(girdi.o.giris)) continue
+    const t = girdi.o
+    const id = anahtar.slice(anahtar.lastIndexOf('/') + 1, -'.jsonl'.length)
+    if (masaustuClileri.has(id)) continue
+    if (t.klasor && !projeIcinde(t.klasor, kok)) continue
+    const canli = canliOturum.get(id)
+    if (!canli && !t.mesajVar) continue
+    gorulenTerminal.add(id)
+    const { durum, ayrinti } = terminalDurumu(t, canli)
+    satirlar.push({
+      anahtar: `t:${id}`,
+      kaynak: t.giris === 'claude-vscode' ? 'vscode' : 'terminal',
+      baslik: canli?.ad || t.baslik || t.sonIstem || t.ilkIstem || 'Başlıksız oturum',
+      durum,
+      ayrinti,
+      hesapKimligi: t.hesap,
+      buHesap: t.hesap !== '' && t.hesap === buHesap,
+      masaustuKimligi: '',
+      cliKimligi: id,
+      calismaKlasoru: t.klasor || kok,
+      sonEtkinlik: Math.max(girdi.m, canli?.guncellendi ?? 0),
+      calismaYeri: calismaYeriAdi(t.klasor || kok, kok),
+      buOturum: id === ortam.buOturumKimligi,
+      ortakHesaplar: [],
+      esAnahtarlar: [],
+    })
+  }
+  // Transkripti henüz okunmamış çalışan terminal oturumları
+  for (const k of canlilar) {
+    if (k.masaustuKimligi || gorulenTerminal.has(k.oturum) || masaustuClileri.has(k.oturum)) continue
+    if (!TERMINAL_GIRISLERI.has(k.giris) || !projeIcinde(k.klasor, kok)) continue
+    const kaynak: OturumKaynagi = k.giris === 'claude-vscode' ? 'vscode' : 'terminal'
+    satirlar.push({
+      anahtar: `t:${k.oturum}`,
+      kaynak,
+      baslik: k.ad || 'Başlıksız oturum',
+      durum: k.durum === 'busy' ? 'calisiyor' : 'bekliyor',
+      ayrinti: k.durum === 'busy' ? 'Şu an çalışıyor' : k.durum === 'waiting' ? 'Onay ya da yanıt bekliyor' : 'Açık, mesaj bekliyor',
+      hesapKimligi: '',
+      buHesap: false,
+      masaustuKimligi: '',
+      cliKimligi: k.oturum,
+      calismaKlasoru: k.klasor,
+      sonEtkinlik: k.guncellendi,
+      calismaYeri: calismaYeriAdi(k.klasor, kok),
+      buOturum: k.oturum === ortam.buOturumKimligi,
+      ortakHesaplar: [],
+      esAnahtarlar: [],
+    })
+  }
+
+  satirlar.sort(
+    (a, b) =>
+      (a.durum === 'calisiyor' ? 0 : 1) - (b.durum === 'calisiyor' ? 0 : 1) || b.sonEtkinlik - a.sonEtkinlik,
+  )
+
+  return { oturumlar: satirlar, kalanIs: isler.length - yapilan, hatalar, onbellekDegisti: degisti, bilinmeyenPid }
+}
+
+/**
+ * Aynı konuşma dosyasını (transkripti) gösteren masaüstü kayıtlarını tek satırda birleştirir. Kayıt başka
+ * hesaba kopyalanmış ya da oradan alınmış (`--desktop`) olabilir; konuşma ortaktır, hangi kopyada devam
+ * edilirse edilsin aynı dosyaya yazılır ve öbürü açılınca görünür.
+ * - Bu hesabın kopyası varsa satır ona açılır (uygulamada doğrudan); yoksa en yeni kayda.
+ * - Başlık, durum ve zaman en yeni kayıttan gelir; biri çalışıyorsa satır çalışıyor görünür.
+ * - Konuşmanın daha yeni bir arşivli kaydı varsa satır gösterilmez: son yapılan iş arşivlemek.
+ */
+export function konusmayaGoreBirlestir(
+  satirlar: readonly OturumSatiri[],
+  arsivCli: Onbellek['arsivCli'],
+): OturumSatiri[] {
+  const arsivSon = new Map<string, number>()
+  for (const { cli, son } of Object.values(arsivCli)) {
+    if (cli) arsivSon.set(cli, Math.max(arsivSon.get(cli) ?? 0, son ?? 0))
+  }
+  const sonuc: OturumSatiri[] = []
+  const gruplar = new Map<string, OturumSatiri[]>()
+  for (const s of satirlar) {
+    if (!s.cliKimligi) {
+      sonuc.push(s)
+      continue
+    }
+    const grup = gruplar.get(s.cliKimligi)
+    if (grup) grup.push(s)
+    else gruplar.set(s.cliKimligi, [s])
+  }
+  for (const [cli, grup] of gruplar) {
+    const enYeni = grup.reduce((a, b) => (b.sonEtkinlik > a.sonEtkinlik ? b : a))
+    if ((arsivSon.get(cli) ?? 0) > enYeni.sonEtkinlik) continue
+    const hedef = grup.find(s => s.buHesap) ?? enYeni
+    const durumKaynagi = grup.find(s => s.durum === 'calisiyor') ?? enYeni
+    sonuc.push({
+      ...hedef,
+      baslik: enYeni.baslik,
+      durum: durumKaynagi.durum,
+      ayrinti: durumKaynagi.ayrinti,
+      sonEtkinlik: Math.max(...grup.map(s => s.sonEtkinlik)),
+      buOturum: grup.some(s => s.buOturum),
+      ortakHesaplar: [...new Set(grup.map(s => s.hesapKimligi).filter(h => h !== '' && h !== hedef.hesapKimligi))],
+      esAnahtarlar: [...new Set(grup.map(s => s.anahtar).filter(a => a !== hedef.anahtar))],
+    })
+  }
+  return sonuc
+}
+
+/** Çalışan oturumların kayıt klasörü (~/.claude/sessions): her adımda taze listelenmeli. */
+export function canliKayitKlasoru(ortam: Pick<TaramaOrtami, 'ayrac' | 'claudeKlasoru'>): string {
+  return birlestir(ortam.ayrac, ortam.claudeKlasoru, 'sessions')
+}
+
+// ---------------------------------------------------------------- hesap kimlikleri
+
+/**
+ * Hesapların e-posta ve adı: Claude Code yapılandırması (`.claude.json`) ve yedekleri giriş yapılmış
+ * hesabın `oauthAccount` alanını tutar. Dosyalar sırayla okunur; aynı hesap için ilk bulunan kalır
+ * (önce güncel dosya, sonra en yeni yedekler). Yalnız kimlik alanları alınır, gerisi atılır.
+ */
+export async function hesapBilgileriniOku(
+  okuyucu: Okuyucu,
+  ayrac: string,
+  dosyalar: readonly string[],
+  yedekKlasoru: string,
+): Promise<Record<string, HesapBilgisi>> {
+  const yollar = [...dosyalar]
+  try {
+    const yedekler = (await okuyucu.listele(yedekKlasoru))
+      .filter(g => g.tur === 'dosya' && g.ad.startsWith('.claude.json.backup'))
+      .sort((a, b) => b.degisim - a.degisim)
+      .slice(0, 8)
+    for (const g of yedekler) yollar.push(birlestir(ayrac, yedekKlasoru, g.ad))
+  } catch {
+    // yedek klasörü yok: yalnız ana dosyalar
+  }
+  const sonuc: Record<string, HesapBilgisi> = {}
+  for (const yol of yollar) {
+    let nesne: { oauthAccount?: Record<string, unknown> }
+    try {
+      nesne = JSON.parse(await okuyucu.oku(yol)) as { oauthAccount?: Record<string, unknown> }
+    } catch {
+      continue
+    }
+    const hesap = nesne.oauthAccount
+    const kimlik = metinDegeri(hesap?.accountUuid)
+    if (!hesap || !kimlik || sonuc[kimlik]) continue
+    const eposta = metinDegeri(hesap.emailAddress).trim()
+    const ad = (metinDegeri(hesap.displayName) || metinDegeri(hesap.fullName)).trim()
+    if (eposta || ad) sonuc[kimlik] = { eposta, ad }
+  }
+  return sonuc
+}
+
+// ---------------------------------------------------------------- arama
+
+/** Türkçe harf ve büyük-küçük harf duyarsız karşılaştırma için: İ/I/ı → i, ş → s, ğ → g, ç → c, ö → o, ü → u. */
+export function aramaBicimi(metin: string): string {
+  let sonuc = metin.replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase()
+  sonuc = sonuc.replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ç/g, 'c').replace(/ö/g, 'o').replace(/ü/g, 'u')
+  try {
+    sonuc = sonuc.normalize('NFD').replace(/[̀-ͯ]/g, '')
+  } catch {
+    // normalize yoksa harfler olduğu gibi kalır
+  }
+  return sonuc
+}
+
+/**
+ * Esnek arama: sorgu boşluklarla sözcüklere ayrılır, her sözcük (parçası da olur) metnin herhangi
+ * bir yerinde geçmelidir; sıra önemsizdir. Boş sorgu her şeye uyar.
+ */
+export function aramayaUyar(sorgu: string, metin: string): boolean {
+  const sozcukler = aramaBicimi(sorgu).split(/\s+/).filter(Boolean)
+  if (sozcukler.length === 0) return true
+  const hedef = aramaBicimi(metin)
+  return sozcukler.every(s => hedef.includes(s))
+}

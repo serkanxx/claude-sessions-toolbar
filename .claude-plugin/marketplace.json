@@ -1,0 +1,14 @@
+{
+  "name": "claude-sessions-toolbar",
+  "owner": { "name": "serkanxx" },
+  "metadata": {
+    "description": "Claude Code plugin: a Sessions toolbar and side panel for Claude Desktop's Code tab (Turkish UI)."
+  },
+  "plugins": [
+    {
+      "name": "arac-cubugu",
+      "source": "./",
+      "description": "Toolbar above the prompt box: a Sessions panel listing the project's desktop and terminal sessions with status, search and click-to-open (Turkish UI)."
+    }
+  ]
+}
