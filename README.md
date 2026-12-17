@@ -3,7 +3,7 @@
 A Claude Code plugin (a "mod") that adds a small toolbar above the prompt box in Claude Desktop's Code
 tab and in Claude Code in the terminal. Its **Oturumlar** (Sessions) button opens a side panel listing
 the current project's desktop and terminal sessions, including those of other accounts signed in on
-this computer, with their status (running / not finished / finished), a search box, and click-to-open. It also counts sessions on the bar and in the status line, notifies when a terminal session finishes or needs approval, flags stuck sessions and uncommitted files edited by two open sessions, and lets you pin, note, hide and group sessions; `/oturumlar` toggles the panel.
+this computer, with their status (running / not finished / finished), a search box, and click-to-open. It also counts sessions on the bar (and, while the bar is collapsed in the desktop app, on the ▴ chip under the prompt box), notifies when a terminal session finishes or needs approval, flags stuck sessions and uncommitted files edited by two open sessions, and lets you pin, note, hide and group sessions; `/oturumlar` toggles the panel.
 Its labels follow Claude's own UI language: the language Claude Desktop shows (the one picked in its
 settings, or else the one the app itself picks from the OS language list); without the desktop app,
 Claude Code's `language` setting, then `LC_ALL` / `LC_MESSAGES` / `LANG`, then the OS language list;
@@ -53,7 +53,7 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
   durum yazısı (ör. `▴ Oturumlar: 2 çalışıyor`) tek düğme olur, neresine tıklanırsa çubuk geri gelir;
   terminalde istem kutusunun sağında renkli **▴** kalır.
   Ok görünmezse sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir ya da `/oturumlar` yazılır.
-- Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.2`).
+- Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.5`).
 
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
   büyük-küçük harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır. Yazı varken
@@ -76,8 +76,10 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
   - Masaüstü oturumu: yalnız uygulama içinde kısa bildirim (ses yok). Uygulama arka plandayken sistem
     bildirimini ve sesini Claude Desktop kendisi verir (Ayarlar → Bildirimler); çift bildirim olmasın diye.
   - Paneldeki 🔔 düğmesi sesli / sessiz / kapalı arasında geçer.
-- **Durum satırı**: istem kutusunun altında "Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı ·
-  1 dosyada çakışma" (sıfırlar yazılmaz).
+- **Durum yazısı**: "Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı · 1 dosyada çakışma" (sıfırlar
+  yazılmaz). Yalnız çubuk kapalıyken masaüstünde alt satırdaki ▴ düğmesinde görünür. Claude'un kendi alt
+  satırı kullanılmaz: Claude oraya yazının önüne eklentinin kayıt adını (`arac-cubugu`) ekliyor; sayılar
+  zaten çubukta.
 - **Oturuma tıklamak** (satırın simge dışındaki her yeri) açar: bu hesabın masaüstü oturumu Claude
   Desktop'ta; başka hesabın masaüstü oturumu da Claude Desktop'ta (`claude --resume <kimlik> --desktop`,
   şu anki hesaba eklenir; konuşma dosyası ortaktır); terminal oturumu yeni bir terminal penceresinde

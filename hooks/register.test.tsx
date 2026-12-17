@@ -297,6 +297,21 @@ const MENU = { plugin: 'arac-cubugu', component: 'ContextMenu', props: {} } as c
 /** İstem kutusunun altındaki satırın sağı (uygulamanın mod etiketleri). */
 const ALT = { plugin: 'arac-cubugu', component: 'SessionMode', props: { modes: [] } } as const
 
+/**
+ * Durum yazısı (uygulamanın alt satırı kullanılmıyor) yalnız çubuk kapalıyken masaüstü alt satırındaki ▴
+ * düğmesinin adında: çubuğu kapatıp adı okur, sonra geri açar.
+ */
+async function kapaliCipAdi($: Engine): Promise<unknown> {
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  const alt = await $.ui.mount({ ...ALT, surface: 'desktop' })
+  await bant.press({ key: 'cubuk-ok' })
+  const ad = (await alt.find({ key: 'cubuk-ac' }))?.props.label
+  await alt.press({ key: 'cubuk-ac' })
+  await alt.unmount()
+  await bant.unmount()
+  return ad
+}
+
 test('masaüstünde çubuk: tek alçak "Oturumlar" düğmesi, aç-kapa anahtarı içinde; paneli açar/kapatır, açıkken vurgulu', async ($, on) => {
   const ortam = await kur($, on)
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
@@ -363,7 +378,6 @@ test('masaüstünde ▾ çubuğu tamamen kapatır: bant hiç çizilmez, alt sat�
   await ortam.saat.settle()
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
   expect(await alt.find({ key: 'cubuk-ac' })).toBeUndefined()
-  expect(ortam.durumSatirlari.at(-1)).toBe('Oturumlar: 1 çalışıyor')
   await bant.press({ key: 'cubuk-ok' })
   // Bant boş: hiçbir şey çizilmez
   expect(await bant.find({ type: 'Button' })).toBeUndefined()
@@ -374,13 +388,13 @@ test('masaüstünde ▾ çubuğu tamamen kapatır: bant hiç çizilmez, alt sat�
   expect(ok?.props.label).toBe('▴ Oturumlar: 1 çalışıyor')
   expect(ok?.props.variant).toBe('primary')
   expect(ok?.props.plain).toBeUndefined()
-  expect(ortam.durumSatirlari.at(-1)).toBeUndefined()
   expect(await alt.find({ type: 'Client' })).toBeUndefined()
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
   await alt.press({ key: 'cubuk-ac' })
   expect(await alt.find({ key: 'cubuk-ac' })).toBeUndefined()
   expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeDefined()
-  expect(ortam.durumSatirlari.at(-1)).toBe('Oturumlar: 1 çalışıyor')
+  // Uygulamanın alt satırına hiç yazı gitmez (önüne "arac-cubugu" ekleniyordu; 17 Ara kararı)
+  expect(ortam.durumSatirlari.filter(Boolean)).toEqual([])
   expect(ortam.acilan).toEqual([])
   await alt.unmount()
   await yan.unmount()
@@ -749,10 +763,13 @@ test('çubuk kapalıyken /oturumlar çubuğu da geri getirir (▴ görünmezse y
 
 // ---------------------------------------------------------------- durum satırı, bildirim, takılma, çakışma
 
-test('durum satırı panel kapalıyken de sayar', async ($, on) => {
+test('alt satıra yazı gitmez, önceki sürümün satırı bir kez silinir; sayım panel kapalıyken de ▴ düğmesinde', async ($, on) => {
   const ortam = await kur($, on)
   await ortam.saat.settle()
-  expect(ortam.durumSatirlari.at(-1)).toBe('Oturumlar: 1 çalışıyor')
+  await ortam.saat.advance(60_000)
+  await ortam.saat.settle()
+  expect(ortam.durumSatirlari).toEqual([undefined])
+  expect(await kapaliCipAdi($)).toBe('▴ Oturumlar: 1 çalışıyor')
 })
 
 test('terminal oturumu bitince ve onay isteyince bildirim gelir (sesli); kapalıyken gelmez', async ($, on) => {
@@ -799,7 +816,7 @@ test('masaüstü oturumu bitince uygulama içinde kısa bildirim; yerel bildirim
   expect(ortam.sesler).toEqual([])
 })
 
-test('10 dakikadan uzun onay bekleyen oturum takıldı: kırmızı işaret, çubukta ⚠ ve durum satırında', async ($, on) => {
+test('10 dakikadan uzun onay bekleyen oturum takıldı: kırmızı işaret, çubukta ⚠ ve kapalı çubuğun ▴ düğmesinde', async ($, on) => {
   const ortam = await kur($, on)
   terminalCalisiyor(ortam.dosyalar, 'waiting', T - 15 * DK)
   await ortam.saat.advance(3000)
@@ -808,7 +825,7 @@ test('10 dakikadan uzun onay bekleyen oturum takıldı: kırmızı işaret, çub
   expect((await panel.find({ key: `durum-t:${CLI_T}` }))?.props.label).toBe('Takıldı · Tamamlanmadı')
   expect((await panel.find({ type: 'Text', text: /⚠ Takıldı · 15 dk/ }))?.props.color).toBe('error')
   expect(JSON.stringify(await bant.drawn())).toContain('⚠1')
-  expect(ortam.durumSatirlari.at(-1)).toBe('Oturumlar: 1 çalışıyor · 1 onay bekliyor · 1 takıldı')
+  expect(await kapaliCipAdi($)).toBe('▴ Oturumlar: 1 çalışıyor · 1 onay bekliyor · 1 takıldı')
   await panel.unmount()
   await bant.unmount()
 })
@@ -827,7 +844,7 @@ test('aynı commit\'lenmemiş dosyayı değiştiren açık oturumlar çakışma 
   await ortam.saat.settle()
   expect(await panel.find({ type: 'Text', text: '⚠ ortak.ts · başka oturum da değiştirdi: Testleri çalıştır' })).toBeDefined()
   expect(await panel.find({ type: 'Text', text: '⚠ ortak.ts · başka oturum da değiştirdi: Bu oturum' })).toBeDefined()
-  expect(ortam.durumSatirlari.at(-1)).toBe('Oturumlar: 1 çalışıyor · 1 dosyada çakışma')
+  expect(await kapaliCipAdi($)).toBe('▴ Oturumlar: 1 çalışıyor · 1 dosyada çakışma')
   // Commit'lenince (git temiz) uyarı kalkar
   ortam.git.cikti = ''
   await panel.press({ key: 'yenile' })
@@ -867,7 +884,7 @@ test('Claude İngilizceyse sabit yazılar İngilizce; oturum adları ve uygulama
   await panel.input({ key: 'arama', text: '', kind: 'change' })
   await panel.press({ key: `ac-m:${L_BU}` })
   expect(ortam.bildirimler.at(-1)).toBe('You are already in this session.')
-  expect(ortam.durumSatirlari.at(-1)).toBe('Sessions: 1 running')
+  expect(await kapaliCipAdi($)).toBe('▴ Sessions: 1 running')
   await panel.unmount()
   await bant.unmount()
 })

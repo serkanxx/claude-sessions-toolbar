@@ -9,8 +9,9 @@
 // - Takılan oturum (10 dk'dan uzun onay bekleyen ya da turu yarıda kalan) kırmızı işaretlenir; aynı
 //   dosyayı değiştiren açık oturumlar uyarı satırı alır (commit'lenmemiş dosyalar).
 // - Oturum bitince ya da onay isteyince bildirim: terminal oturumunda sistem bildirimi ve ses, masaüstü
-//   oturumunda uygulama içi kısa bildirim (sistem bildirimini uygulama kendisi verir); durum satırında
-//   sayım; `/oturumlar` paneli açar/kapatır.
+//   oturumunda uygulama içi kısa bildirim (sistem bildirimini uygulama kendisi verir); çubuk kapalıyken
+//   sayım masaüstünde alt satırdaki ▴ düğmesinin adında (uygulamanın alt satırı kullanılmaz); `/oturumlar`
+//   paneli açar/kapatır.
 // - Sabit yazılar Claude'un arayüz dilindedir (bkz. ./metinler.ts); oturum adları ve özetler çevrilmez.
 //
 // Tarama oturum boyunca arka planda adım adım yapılır (panel açıkken sık, kapalıyken seyrek; bkz.
@@ -131,7 +132,7 @@ const kucuk = atom({ plugin: 'arac-cubugu', key: 'kucuk' } as const, false)
 const dil = atom({ plugin: 'arac-cubugu', key: 'dil' } as const, 'en' as Dil)
 const notlar = atom({ plugin: 'arac-cubugu', key: 'notlar' } as const, {} as Record<string, OturumNotu>)
 const gizlenenler = atom({ plugin: 'arac-cubugu', key: 'gizlenenler' } as const, {} as Record<string, number>)
-/** Durum satırının yazısı ("Oturumlar: 2 çalışıyor"); çubuk kapalıyken masaüstünde ▴ düğmesinin adı. */
+/** Durum yazısı ("Oturumlar: 2 çalışıyor"): çubuk kapalıyken masaüstünde alt satırdaki ▴ düğmesinin adı. */
 const durumMetni = atom({ plugin: 'arac-cubugu', key: 'durumMetni' } as const, '')
 /** "Tamamlananları gizle" anahtarı (kalıcı): açıkken tamamlananlar ve elle gizlenenler listede yok. */
 const tamamlananGizle = atom({ plugin: 'arac-cubugu', key: 'tamamlananGizle' } as const, false)
@@ -690,7 +691,12 @@ function izlemeyiBaslat($: EngineInterface): void {
 
 // ---------------------------------------------------------------- durum satırı ve sayaç
 
-let sonDurumSatiri: string | undefined | null = null
+/**
+ * Uygulamanın alt satırı (`$.ui.status`) KULLANILMAZ (kullanıcı kararı 17 Ara): Claude yazının önüne eklentinin
+ * kayıt adını ("arac-cubugu") koyuyor ve eklenti bunu değiştiremiyor; sayılar zaten çubukta. Önceki sürümün
+ * bıraktığı satır oturumda bir kez silinir.
+ */
+let altSatirSilindi = false
 
 /** Çubuk ve durum satırı için özet: panelle aynı hesap (gizlenenler sayılmaz). */
 async function ozetiHesapla($: EngineInterface, simdi: number): Promise<Ozet> {
@@ -701,7 +707,10 @@ async function ozetiHesapla($: EngineInterface, simdi: number): Promise<Ozet> {
   )
 }
 
-/** "Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı · 1 dosyada çakışma"; hepsi sıfırsa boş. */
+/**
+ * Durum yazısı ("Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı · 1 dosyada çakışma"; hepsi sıfırsa boş):
+ * yalnız çubuk kapalıyken masaüstü alt satırındaki ▴ düğmesinin adında görünür (atom `durumMetni`).
+ */
 async function durumSatiriniGuncelle($: EngineInterface, simdi: number): Promise<void> {
   const m = await metinleriAl($)
   const ozet = await ozetiHesapla($, simdi)
@@ -713,12 +722,9 @@ async function durumSatiriniGuncelle($: EngineInterface, simdi: number): Promise
   ].filter(Boolean)
   const metin = parcalar.length > 0 ? `${m.oturumlar}: ${parcalar.join(' · ')}` : undefined
   if ((metin ?? '') !== (await read($, durumMetni))) await update($, durumMetni, () => metin ?? '')
-  // Çubuk kapalıyken yazı masaüstünde tıklanabilir ▴ düğmesinin adında (SessionMode): uygulamanın kendi durum
-  // satırı tıklanmıyor, ikisi birden de yazılmasın.
-  const gosterilen = (await read($, kucuk)) ? undefined : metin
-  if (gosterilen === sonDurumSatiri) return
-  sonDurumSatiri = gosterilen
-  $.ui.status(gosterilen)
+  if (altSatirSilindi) return
+  altSatirSilindi = true
+  $.ui.status(undefined)
 }
 
 /** Çubuktaki sayacın parçaları: "↻2", "⌛3", "⚠1" (sıfırlar yazılmaz). */
@@ -843,7 +849,6 @@ async function diliGuncelle($: EngineInterface, zorla = false): Promise<Metinler
   const yeni = kayit.dil
   if ((await read($, dil)) !== yeni) {
     await update($, dil, () => yeni)
-    sonDurumSatiri = null
     if (await read($, acik)) await $.ui.open({ id: PANEL, title: metinlerOf(yeni).oturumlar }).catch(() => undefined)
   }
   return metinlerOf(yeni)
