@@ -77,7 +77,7 @@ import {
 import type { Metinler } from './metinler'
 
 /** Eklentinin sürümü (plugin.json'dakiyle aynı): panelin altında görünür, hangi kopyanın çalıştığı belli olsun. */
-const SURUM = '0.4.2'
+const SURUM = '0.4.3'
 const PANEL = 'oturumlar'
 const KOMUT = 'oturumlar'
 /** Bir seferde gösterilen satır. */
@@ -1281,27 +1281,18 @@ export const register: Register = on => {
   })
 
   // Masaüstünde çubuk kapalıyken: istem kutusunun altındaki satırın sağında (uygulamanın mod etiketlerinin
-  // yanında) yalnız renkli ▴; basınca çubuk geri gelir. Bant hiç çizilmez.
+  // yanında) yalnız ▴; basınca çubuk geri gelir. Bant hiç çizilmez.
+  // TUZAK (canlıda görüldü, 17 Ara): bu satırda uygulama düğmenin İÇİNİ çizmiyor, yalnız adını (label) soluk etiket
+  // olarak yazıyor → ad "▴"; renk için düz (plain) değil uygulamanın vurgulu birincil düğmesi.
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     if (e.surface !== 'desktop' || !(await read($, kucuk))) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
-    const m = await metinleriAl($)
+    const { Box, Button } = $.ui.resolve(e)
     const uygulamanin = await next(e)
     return (
       <Box flexDirection="row" alignItems="center" gap="sm">
         {uygulamanin}
-        <Button key="cubuk-ac" plain label={m.cubuguGoster} onPress={() => cubuguKapatAc($, false)}>
-          <Box
-            key="cubuk-ac-kutu"
-            paddingX="xs"
-            paddingY={0}
-            backgroundColor={DUGME_ACIK}
-            hover={{ backgroundColor: DUGME_ACIK_UZERINDE }}
-          >
-            <Text size="caption" weight="bold" color="claude">
-              ▴
-            </Text>
-          </Box>
+        <Button key="cubuk-ac" variant="primary" label="▴" onPress={() => cubuguKapatAc($, false)}>
+          ▴
         </Button>
       </Box>
     )
@@ -1488,8 +1479,11 @@ export const register: Register = on => {
       }
       const { Svg } = $.ui.resolve(e)
       return (
+        // Svg kart Box'ın içinde: düğmede tek başına Svg üzerine gelince yerinden oynuyor.
         <Button key={`durum-${s.o.anahtar}`} plain label={etiket} onPress={() => durumuDegistir($, s.o)}>
-          <Svg source={s.takildi ? TAKILDI_SVG : DURUM_SVG[s.etkin]} alt={etiket} width={14} height={14} />
+          <Box key={`durum-${s.o.anahtar}-kutu`} paddingX={0} paddingY={0}>
+            <Svg source={s.takildi ? TAKILDI_SVG : DURUM_SVG[s.etkin]} alt={etiket} width={14} height={14} />
+          </Box>
         </Button>
       )
     }
@@ -1540,38 +1534,40 @@ export const register: Register = on => {
       return m.cakisma(dosyaMetni, oturumMetni)
     }
 
-    /** Satırın sağındaki küçük işlemler: sabitle, not, gizle / geri getir. Her zaman görünür, soluk. */
+    /**
+     * Satırın sağındaki küçük işlemler: sabitle, not, gizle / geri getir. Masaüstünde her biri çerçevesiz kart
+     * (düğmenin kendi iç boşluğu yok: kart düğme yalnız kendi Box'ını çizer), birbirine yakın.
+     */
+    const islem = (anahtar: string, etiket: string, glif: string, renk: string | undefined, soluk: boolean, onPress: () => unknown) =>
+      masaustu ? (
+        <Button key={anahtar} plain label={etiket} onPress={onPress}>
+          <Box key={`${anahtar}-kutu`} paddingX={0} paddingY={0} hover={{ backgroundColor: DUGME_UZERINDE }}>
+            <Text size="caption" color={renk} dimColor={soluk}>
+              {glif}
+            </Text>
+          </Box>
+        </Button>
+      ) : (
+        <Button key={anahtar} plain dimColor={soluk} label={etiket} onPress={onPress}>
+          <Text color={renk}>{glif}</Text>
+        </Button>
+      )
     const islemler = (s: GorunumSatiri) => (
       <Box flexDirection="row" gap="xs" alignItems="center">
-        <Button
-          key={`sabit-${s.o.anahtar}`}
-          plain
-          dimColor={s.sabit === 0}
-          label={s.sabit ? m.sabitlemeyiKaldir : m.sabitle}
-          onPress={() => sabitlemeyiDegistir($, s.o)}
-        >
-          <Text size="caption" color={s.sabit ? 'claude' : undefined}>
-            📌
-          </Text>
-        </Button>
-        <Button
-          key={`not-ac-${s.o.anahtar}`}
-          plain
-          dimColor
-          label={m.notEkle}
-          onPress={() => update($, duzenlenenNot, eski => (eski === s.o.anahtar ? '' : s.o.anahtar))}
-        >
-          <Text size="caption">✎</Text>
-        </Button>
-        <Button
-          key={`gizle-${s.o.anahtar}`}
-          plain
-          dimColor
-          label={s.gizli ? m.goster : m.gizle}
-          onPress={() => gizlemeyiDegistir($, [s.o], !s.gizli)}
-        >
-          <Text size="caption">{s.gizli ? '↺' : '⊘'}</Text>
-        </Button>
+        {islem(
+          `sabit-${s.o.anahtar}`,
+          s.sabit ? m.sabitlemeyiKaldir : m.sabitle,
+          '📌',
+          s.sabit ? 'claude' : undefined,
+          s.sabit === 0,
+          () => sabitlemeyiDegistir($, s.o),
+        )}
+        {islem(`not-ac-${s.o.anahtar}`, m.notEkle, '✎', undefined, true, () =>
+          update($, duzenlenenNot, eski => (eski === s.o.anahtar ? '' : s.o.anahtar)),
+        )}
+        {islem(`gizle-${s.o.anahtar}`, s.gizli ? m.goster : m.gizle, s.gizli ? '↺' : '⊘', undefined, true, () =>
+          gizlemeyiDegistir($, [s.o], !s.gizli),
+        )}
       </Box>
     )
 

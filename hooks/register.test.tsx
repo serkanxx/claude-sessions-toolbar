@@ -364,11 +364,11 @@ test('masaüstünde ▾ çubuğu tamamen kapatır: bant hiç çizilmez, alt sat�
   // Bant boş: hiçbir şey çizilmez
   expect(await bant.find({ type: 'Button' })).toBeUndefined()
   expect(JSON.stringify(await bant.drawn())).not.toContain('Oturumlar')
-  // Alt satırda (uygulamanın mod etiketlerinin yanında) renkli ▴
-  expect((await alt.find({ key: 'cubuk-ac' }))?.props.label).toBe('Oturumlar çubuğunu göster')
-  const ok = JSON.stringify((await alt.find({ key: 'cubuk-ac' }))?.children)
-  expect(ok).toContain('▴')
-  expect(ok).toContain('"color":"claude"')
+  // Alt satırda (uygulamanın mod etiketlerinin yanında) vurgulu ▴: uygulama orada düğmenin yalnız adını yazıyor
+  const ok = await alt.find({ key: 'cubuk-ac' })
+  expect(ok?.props.label).toBe('▴')
+  expect(ok?.props.variant).toBe('primary')
+  expect(ok?.props.plain).toBeUndefined()
   expect(await alt.find({ type: 'Client' })).toBeUndefined()
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
   await alt.press({ key: 'cubuk-ac' })
@@ -441,6 +441,10 @@ test('satırın tamamı oturumu açan tek kart; başlık büyük, alt bilgi kü�
   expect(kart).toContain('3 test geçti')
   // "title" aşırı büyük bulundu (17 Ara): bir boy küçük
   expect((await panel.find({ type: 'Text', text: 'Biten iş' }))?.props.size).toBe('heading')
+  // Satır işlemleri masaüstünde iç boşluksuz kart: birbirine yakın, az yer kaplar
+  for (const anahtar of [`sabit-m:${L_BITTI}`, `not-ac-m:${L_BITTI}`, `gizle-m:${L_BITTI}`]) {
+    expect(JSON.stringify((await panel.find({ key: anahtar }))?.children)).toContain('"paddingX":0')
+  }
   expect((await panel.find({ type: 'Text', text: /3 test geçti/ }))?.props.size).toBe('caption')
   await panel.unmount()
   await bant.unmount()
