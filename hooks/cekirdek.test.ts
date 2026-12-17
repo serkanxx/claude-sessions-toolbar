@@ -15,6 +15,8 @@ import {
   kopyaKoku,
   masaustuOzetiYap,
   masaustuParcalarindanOzet,
+  ONBELLEK_SURUMU,
+  onbellegiCoz,
   sonDeger,
   tara,
   ustDuzeyAlanlar,
@@ -466,4 +468,21 @@ test('bu hesap = uygulamanın açık olduğu hesap: aynı konuşmanın listede �
   const terminal = await tamamla({ ...ORTAM, buOturumKimligi: 'terminal-x', canliPidler: new Set([100]) })
   expect(terminal('m:local_ayni')?.buHesap).toBe(true)
   expect(terminal('m:local_baska')?.buHesap).toBe(false)
+})
+
+test('depodaki önbellek: sürüm 5 olduğu gibi, eski sürüm 4 boş düzenlemelerle kabul edilir; bozuk ya da başka sürüm reddedilir', async () => {
+  const govde = { masaustu: { a: { b: 1, o: null } }, transkript: { t: { b: 2 } }, arsiv: {}, arsivCli: {} }
+  const yeni = { surum: ONBELLEK_SURUMU, ...govde, duzenleme: { x: { s: 10, d: {} } } }
+  expect(onbellegiCoz(yeni)).toBe(yeni)
+  // 0.3.0'ı çalıştıran açık oturumlar sürüm 4 yazmayı sürdürür: her yeni oturum baştan taramasın
+  const eski = onbellegiCoz({ surum: 4, ...govde })
+  expect(eski?.surum).toBe(ONBELLEK_SURUMU)
+  expect(eski?.duzenleme).toEqual({})
+  expect(eski?.masaustu).toBe(govde.masaustu)
+  expect(eski?.transkript).toBe(govde.transkript)
+  expect(onbellegiCoz({ surum: 3, ...govde })).toBeNull()
+  expect(onbellegiCoz({ surum: ONBELLEK_SURUMU, ...govde })).toBeNull()
+  expect(onbellegiCoz({ surum: 4, masaustu: {}, transkript: {} })).toBeNull()
+  expect(onbellegiCoz(undefined)).toBeNull()
+  expect(onbellegiCoz('bozuk')).toBeNull()
 })

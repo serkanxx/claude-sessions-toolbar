@@ -168,6 +168,24 @@ export function bosOnbellek(): Onbellek {
   return { surum: ONBELLEK_SURUMU, masaustu: {}, transkript: {}, arsiv: {}, arsivCli: {}, duzenleme: {} }
 }
 
+/**
+ * Depodan okunan önbelleği doğrular; uymayan değer için null (baştan taranır).
+ *
+ * Sürüm 4 de kabul edilir: 5'ten tek farkı `duzenleme` alanının olmayışıdır. Eski sürümü çalıştıran açık
+ * oturumlar aynı anahtara sürüm 4 yazmayı sürdürür; reddedilseydi her yeni oturum ~140 MB'lık soğuk taramayı
+ * baştan yapardı. Düzenlemeler boş başlar; yalnız açık oturumların transkriptlerinden yeniden okunur.
+ */
+export function onbellegiCoz(deger: unknown): Onbellek | null {
+  if (deger === null || typeof deger !== 'object') return null
+  const o = deger as Partial<Onbellek>
+  if (!o.masaustu || !o.transkript || !o.arsiv || !o.arsivCli) return null
+  if (o.surum === ONBELLEK_SURUMU && o.duzenleme) return o as Onbellek
+  if (o.surum === 4) {
+    return { surum: ONBELLEK_SURUMU, masaustu: o.masaustu, transkript: o.transkript, arsiv: o.arsiv, arsivCli: o.arsivCli, duzenleme: {} }
+  }
+  return null
+}
+
 // ---------------------------------------------------------------- yollar
 
 export function birlestir(ayrac: string, ...parcalar: string[]): string {

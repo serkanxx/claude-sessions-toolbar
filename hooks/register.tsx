@@ -42,7 +42,7 @@ import {
   hesapBilgileriniOku,
   kirliDosyalariCoz,
   kopyaKoku,
-  ONBELLEK_SURUMU,
+  onbellegiCoz,
   pidleriCoz,
   projeIcinde,
   projeKokunuBul,
@@ -76,6 +76,8 @@ import {
 } from './metinler'
 import type { Metinler } from './metinler'
 
+/** Eklentinin sürümü (plugin.json'dakiyle aynı): panelin altında görünür, hangi kopyanın çalıştığı belli olsun. */
+const SURUM = '0.4.1'
 const PANEL = 'oturumlar'
 const KOMUT = 'oturumlar'
 /** Bir seferde gösterilen satır. */
@@ -377,18 +379,8 @@ async function canliPidler($: EngineInterface, windowsMu: boolean, simdi: number
 
 async function onbellegiYukle($: EngineInterface): Promise<Onbellek> {
   try {
-    const deger = (await $.store.get(ONBELLEK_ANAHTARI)) as Partial<Onbellek> | undefined
-    if (
-      deger &&
-      deger.surum === ONBELLEK_SURUMU &&
-      deger.masaustu &&
-      deger.transkript &&
-      deger.arsiv &&
-      deger.arsivCli &&
-      deger.duzenleme
-    ) {
-      return deger as Onbellek
-    }
+    const deger = onbellegiCoz(await $.store.get(ONBELLEK_ANAHTARI))
+    if (deger) return deger
   } catch {
     // okunamayan önbellek: baştan taranır
   }
@@ -1200,9 +1192,26 @@ export const register: Register = on => {
   // - Masaüstü: yuvarlak çerçeveli düğme (üzerine gelince vurgulanır, panel açıkken turuncu çerçeve ve hafif
   //   dolgu) ve SVG anahtar (değişince topuz kayar). Dikey iç boşluk yok: çubuk alçak kalır.
   // - Terminal: tek satırlık Client (basınca ters renk, üzerine gelince altı çizili; yazıyla çizilmiş anahtar).
-  // Kapalıyken bant hiç çizilmez: yalnız istem kutusunun sağındaki ▴ (BesidePrompt) kalır.
+  // Kapalıyken terminalde bant hiç çizilmez: yalnız istem kutusunun sağındaki ▴ (BesidePrompt) kalır. Masaüstünde
+  // bandın sağ ucunda yalnız küçük bir ▴ düğmesi kalır: orada BesidePrompt düğme almaz, Client'ın modül çerçevesi
+  // de masaüstünde her zaman yüklenmiyor ("its module frame did not answer"), bu yüzden masaüstünde Client yok.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey || (await read($, kucuk))) return next(e)
+    if (e.props.hasSurvey) return next(e)
+    if (await read($, kucuk)) {
+      if (e.surface === 'terminal') return next(e)
+      const { Box, Text, Button } = $.ui.resolve(e)
+      const m = await metinleriAl($)
+      return (
+        <Box flexDirection="row">
+          <Box flexGrow={1} />
+          <Button key="cubuk-ac" plain label={m.cubuguGoster} onPress={() => cubuguKapatAc($, false)}>
+            <Text size="caption" dimColor>
+              ▴
+            </Text>
+          </Button>
+        </Box>
+      )
+    }
     const acikMi = await read($, acik)
     const m = await metinleriAl($)
     const simdi = await $.clock.now()
@@ -1280,13 +1289,10 @@ export const register: Register = on => {
     )
   })
 
-  // Çubuk kapalıyken istem kutusunun sağındaki boşlukta yalnız ▴: tıklayınca çubuk geri gelir.
+  // Terminalde çubuk kapalıyken istem kutusunun sağındaki boşlukta yalnız ▴: tıklayınca çubuk geri gelir.
+  // (Masaüstünde ▴ bandın kendisinde düz düğmedir; bkz. yukarı.)
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
     if (!(await read($, kucuk)) || e.props.maxColumns < 2) return next(e)
-    if (e.surface === 'desktop') {
-      const { Client } = $.ui.resolve(e)
-      return <Client key="cubuk-ac" module="./cubuk-istemci.tsx" props={{ tur: 'ok' }} width={2} />
-    }
     if (e.surface === 'terminal') {
       const { Client } = $.ui.resolve(e)
       return <Client key="cubuk-ac" module="./cubuk-istemci.tsx" props={{ tur: 'ok' }} width={2} />
@@ -1762,6 +1768,7 @@ export const register: Register = on => {
             <Text size="footnote">{m.dahaFazla(gorunum.gosterilen, gorunum.toplam)}</Text>
           </Button>
         )}
+        <Text size="caption" dimColor>{`arac-cubugu ${SURUM}`}</Text>
       </Box>
     )
   })
