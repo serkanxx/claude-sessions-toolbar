@@ -52,6 +52,7 @@ import {
 } from './cekirdek'
 import type { CanliKayit, DosyaGirdisi, Onbellek, Okuyucu, TaramaOrtami } from './cekirdek'
 import {
+  epostayiBol,
   gorunumuKur,
   grupKapaliAnahtari,
   notParcalari,
@@ -77,7 +78,7 @@ import {
 import type { Metinler } from './metinler'
 
 /** Eklentinin sürümü (plugin.json'dakiyle aynı): panelin altında görünür, hangi kopyanın çalıştığı belli olsun. */
-const SURUM = '0.4.4'
+const SURUM = '0.4.5'
 const PANEL = 'oturumlar'
 const KOMUT = 'oturumlar'
 /** Bir seferde gösterilen satır. */
@@ -1363,6 +1364,15 @@ export const register: Register = on => {
       bulunanKimlik(kimlik, veri.hesaplar) ||
       adlar[kimlik] ||
       (kimlik === buHesapKimligi ? m.buHesap : m.digerHesap(kimlik.slice(0, 6)))
+    // Hesap e-postası yalnız @ öncesiyle yazılır (17 Ara isteği); @ sonrası fare üzerine gelince belirir.
+    const listedekiEpostalar = [...renkler.keys()].map(k => veri.hesaplar[k]?.eposta ?? '').filter(Boolean)
+    /** Hesap adının iki parçası: her zaman yazılan ve fare üzerindeyken yanına eklenen (e-posta değilse boş). */
+    const hesapParcalari = (kimlik: string): [string, string] => {
+      const ad = hesapEtiketiAdi(kimlik)
+      const eposta = veri.hesaplar[kimlik]?.eposta
+      return eposta && ad === eposta ? epostayiBol(eposta, listedekiEpostalar) : [ad, '']
+    }
+    const hesapKisaAdi = (kimlik: string) => hesapParcalari(kimlik)[0]
     const satirlar = satirlariHazirla(veri.oturumlar, await read($, isaretler), await read($, notlar), await read($, gizlenenler), simdi)
     // Özet satırı paneldeki tüm sayıları gösterir (çubuktaki ⌛ yalnız son 7 gün).
     const tumu = say(satirlar.filter(s => !s.gizli))
@@ -1497,18 +1507,36 @@ export const register: Register = on => {
       )
     }
 
+    /**
+     * Renkli hesap adı. E-postada yalnız @ öncesi yazılır. `anahtar` verilirse (Hesaplar açıklaması) @ sonrası
+     * gizli kutuda durur ve fare bu anahtarlı kutunun üzerine gelince yanında belirir (tam adres). Oturum
+     * satırında anahtar yok: satır tek düğme ve motor düğme içinde üzerine gelince açılan kutuyu reddediyor.
+     */
+    const hesapYazisi = (kimlik: string, anahtar?: string) => {
+      const renk = renkler.get(kimlik) ?? '#2563eb'
+      const [gorunen, ek] = hesapParcalari(kimlik)
+      const yazi = (metin: string) => (
+        <Text size="caption" weight="medium" color={renk}>
+          {metin}
+        </Text>
+      )
+      if (!ek || anahtar === undefined) return yazi(gorunen)
+      return (
+        <Box key={anahtar} flexDirection="row">
+          {yazi(gorunen)}
+          <Box display="none" hover={{ display: 'flex' }}>
+            {yazi(ek)}
+          </Box>
+        </Box>
+      )
+    }
+
     // Hesapların renk açıklaması: e-posta ya da ad yerelde bulunduysa düz yazı (tıklanamaz); bulunamadıysa
     // çift tıklayıp ad verilir (satırların tamamı oturumu açtığından ad verme burada).
     const hesapCipi = (kimlik: string) => {
       const renk = renkler.get(kimlik) ?? '#2563eb'
       const ad = hesapEtiketiAdi(kimlik)
-      if (bulunanKimlik(kimlik, veri.hesaplar)) {
-        return (
-          <Text size="caption" weight="medium" color={renk}>
-            {ad}
-          </Text>
-        )
-      }
+      if (bulunanKimlik(kimlik, veri.hesaplar)) return hesapYazisi(kimlik, `hesap-yazi-${kimlik}`)
       return (
         <Button key={`hesap-${kimlik}`} plain label={ad} onPress={() => hesabaBasildi($, kimlik)}>
           <Text size="caption" weight="medium" color={renk}>
@@ -1522,7 +1550,7 @@ export const register: Register = on => {
     const altYazi = (s: GorunumSatiri) => {
       const o = s.o
       const parcalar: string[] = [m.kaynak[o.kaynak]]
-      if (o.ortakHesaplar.length > 0) parcalar.push(m.ortakKonusma(o.ortakHesaplar.map(hesapEtiketiAdi).join(', ')))
+      if (o.ortakHesaplar.length > 0) parcalar.push(m.ortakKonusma(o.ortakHesaplar.map(hesapKisaAdi).join(', ')))
       if (o.calismaYeri) parcalar.push(m.worktree(o.calismaYeri))
       const zaman = goreceZaman(m, o.sonEtkinlik, simdi)
       if (zaman) parcalar.push(zaman)
@@ -1600,11 +1628,7 @@ export const register: Register = on => {
                 <Box flexDirection="row" gap={1}>
                   {s.o.hesapKimligi !== '' && (
                     // Hesap adı daralmaz: uzun alt yazı onu iki satıra bölmesin ("Bu / hesap").
-                    <Box flexShrink={0}>
-                      <Text size="caption" weight="medium" color={renkler.get(s.o.hesapKimligi) ?? '#2563eb'}>
-                        {hesapEtiketiAdi(s.o.hesapKimligi)}
-                      </Text>
-                    </Box>
+                    <Box flexShrink={0}>{hesapYazisi(s.o.hesapKimligi)}</Box>
                   )}
                   <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>
                     {altYazi(s)}
@@ -1670,7 +1694,7 @@ export const register: Register = on => {
       if (anahtar === SABIT_GRUP) return `📌 ${m.sabitlenenler}`
       if (mod === 'tarih') return m.tarihGrubu[anahtar as keyof Metinler['tarihGrubu']] ?? anahtar
       if (mod === 'worktree') return anahtar ? m.worktree(anahtar) : m.anaKlasor
-      return anahtar ? hesapEtiketiAdi(anahtar) : m.hesapYok
+      return anahtar ? hesapKisaAdi(anahtar) : m.hesapYok
     }
 
     return (

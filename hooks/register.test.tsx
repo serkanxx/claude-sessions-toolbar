@@ -444,7 +444,9 @@ test('satırın tamamı oturumu açan tek kart; başlık büyük, alt bilgi kü�
   const { bant, panel } = await paneliAc($, saat)
   const kart = JSON.stringify((await panel.find({ key: `ac-m:${L_BITTI}` }))?.children)
   expect(kart).toContain('Biten iş')
-  expect(kart).toContain('bu@ornek.test')
+  // Hesap e-postası satırda yalnız @ öncesiyle
+  expect(kart).toContain('"bu"')
+  expect(kart).not.toContain('ornek.test')
   expect(kart).toContain('3 test geçti')
   // "title" aşırı büyük bulundu (17 Ara): bir boy küçük
   expect((await panel.find({ type: 'Text', text: 'Biten iş' }))?.props.size).toBe('heading')
@@ -469,7 +471,7 @@ test('panelde en üstte arama kutusu; çip süzgeçler, durum simgeleri ve renkl
   const durumlar = (await panel.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('durum-')).map(b => b.props.label)
   expect(durumlar).toEqual(['Çalışıyor', 'Tamamlandı', 'Tamamlandı', 'Tamamlanmadı', 'Tamamlandı'])
   expect(await panel.find({ type: 'Text', text: /Bugün/ })).toBeDefined()
-  const buRengi = (await panel.find({ type: 'Text', text: 'bu@ornek.test' }))?.props.color
+  const buRengi = (await panel.find({ type: 'Text', text: /^bu$/ }))?.props.color
   const digerRengi = (await panel.find({ type: 'Text', text: 'Diğer hesap bbbb22' }))?.props.color
   expect(typeof buRengi).toBe('string')
   expect(typeof digerRengi).toBe('string')
@@ -484,8 +486,29 @@ test('e-posta etiketi tıklanamaz; e-postası bulunamayan hesabın etiketi tıkl
   const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
   expect(await panel.find({ key: `hesap-${HESAP_BU}` })).toBeUndefined()
-  expect(await panel.find({ type: 'Text', text: 'bu@ornek.test' })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: /^bu$/ })).toBeDefined()
   expect((await panel.find({ key: `hesap-${HESAP_DIGER}` }))?.type).toBe('Button')
+  await panel.unmount()
+  await bant.unmount()
+})
+
+test('hesap e-postası yalnız @ öncesiyle yazılır; Hesaplar açıklamasında @ sonrası fare üzerine gelince belirir', async ($, on) => {
+  const { saat } = await kur($, on)
+  const { bant, panel } = await paneliAc($, saat)
+  // Hesaplar açıklaması: "bu" yazılı, "@ornek.test" gizli kutuda; kutu anahtarlı, üzerine gelince görünür
+  const kutu = await panel.find({ key: `hesap-yazi-${HESAP_BU}` })
+  expect(kutu?.type).toBe('Box')
+  const govde = JSON.stringify(kutu?.children)
+  expect(govde).toContain('"display":"none"')
+  expect(govde).toContain('"hover":{"display":"flex"}')
+  expect(govde.indexOf('"bu"')).toBeGreaterThan(-1)
+  expect(govde.indexOf('"bu"')).toBeLessThan(govde.indexOf('"@ornek.test"'))
+  expect(await panel.find({ type: 'Text', text: 'bu@ornek.test' })).toBeUndefined()
+  // Tam adres yalnız açıklamada (satırlar tek düğme: içinde açılan kutu yok)
+  expect((await panel.findAll({ type: 'Text', text: /^@ornek\.test$/ })).length).toBe(1)
+  // Hesaba göre gruplamada başlık da kısa ad
+  await panel.press({ key: 'grup-modu-hesap' })
+  expect((await panel.find({ key: `grup-baslik-${HESAP_BU}` }))?.props.label).toMatch(/^bu \(\d+\)$/)
   await panel.unmount()
   await bant.unmount()
 })
@@ -561,7 +584,7 @@ test('e-postası bulunamayan hesaba çift tıklayınca ad verilir; ad o hesabın
   expect((await panel.find({ key: `hesap-${HESAP_DIGER}` }))?.text).toBe('İş hesabı')
   // Açıklama satırı + o hesabın iki oturum satırı
   expect((await panel.findAll({ type: 'Text', text: 'İş hesabı' })).length).toBe(3)
-  expect(await panel.find({ type: 'Text', text: 'bu@ornek.test' })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: /^bu$/ })).toBeDefined()
   await panel.unmount()
   await bant.unmount()
 })

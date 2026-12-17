@@ -82,9 +82,10 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
   Desktop'ta; başka hesabın masaüstü oturumu da Claude Desktop'ta (`claude --resume <kimlik> --desktop`,
   şu anki hesaba eklenir; konuşma dosyası ortaktır); terminal oturumu yeni bir terminal penceresinde
   (`claude --resume <kimlik>`). Aynı konuşmayı paylaşan kayıtlar (hesaplar arası kopya) tek satırdır.
-- **Hesap adları** her hesapta ayrı renkte. E-postası yerelde bulunan hesabın e-postası yazar ve
-  tıklanamaz. Bulunamazsa "Bu hesap / Diğer hesap …" yazar; panelin üstündeki **Hesaplar** satırında ona
-  çift tıklayıp ad verilir, ad o hesabın tüm satırlarında görünür.
+- **Hesap adları** her hesapta ayrı renkte. E-postası yerelde bulunan hesabın e-postasının yalnız @ öncesi
+  yazar ve tıklanamaz; **Hesaplar** satırında fare üzerine gelince tam adres görünür (aynı ön ada sahip iki
+  adres varsa ikisi de bütün yazılır). Bulunamazsa "Bu hesap / Diğer hesap …" yazar; **Hesaplar** satırında
+  ona çift tıklayıp ad verilir, ad o hesabın tüm satırlarında görünür.
 
 Tamamlandı yalnız uygulamanın kendi tur özeti "tamamlandı" diyorsa gösterilir; bu özet olmayan eski
 oturumlar "tamamlanmadı" görünür. Arşivlenen oturumlar listelenmez.

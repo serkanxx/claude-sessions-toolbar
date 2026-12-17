@@ -51,6 +51,26 @@ export function takilmaBaslangici(o: OturumSatiri): number {
   return o.ayrintiKodu === 'onay-bekliyor' && o.durumZamani > 0 ? o.durumZamani : o.sonEtkinlik
 }
 
+/** E-postanın @ öncesi (küçük harfle); @ yoksa boş. */
+function onAdi(eposta: string): string {
+  const at = eposta.indexOf('@')
+  return at > 0 ? eposta.slice(0, at).toLowerCase() : ''
+}
+
+/**
+ * Hesap etiketi için e-postayı ikiye böler: her zaman yazılan ön ad ("ali") ve fare üzerindeyken yanına
+ * eklenen alan ("@ornek.com"). E-posta değilse ya da listede aynı ön ada sahip başka bir adres varsa
+ * (ali@a.com, ali@b.com) ikinci parça boş döner: adres bütün yazılır, hesaplar karışmaz.
+ */
+export function epostayiBol(eposta: string, tumEpostalar: readonly string[]): [string, string] {
+  const at = eposta.indexOf('@')
+  if (at <= 0 || at === eposta.length - 1) return [eposta, '']
+  const kendisi = eposta.toLowerCase()
+  const onAd = onAdi(eposta)
+  const cakisan = tumEpostalar.some(diger => diger.toLowerCase() !== kendisi && onAdi(diger) === onAd)
+  return cakisan ? [eposta, ''] : [eposta.slice(0, at), eposta.slice(at)]
+}
+
 export function satirlariHazirla(
   oturumlar: readonly OturumSatiri[],
   isaretler: Readonly<Record<string, DurumIsareti>>,

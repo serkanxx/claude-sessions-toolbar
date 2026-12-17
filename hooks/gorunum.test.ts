@@ -5,6 +5,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { OturumSatiri } from '../types'
 import {
+  epostayiBol,
   gorunumuKur,
   grupKapaliAnahtari,
   notParcalari,
@@ -191,4 +192,17 @@ test('not parçaları: #sözcükler etiket', () => {
     { metin: '#acil', etiket: true },
   ])
   expect(notParcalari('# yok')).toEqual([{ metin: '# yok', etiket: false }])
+})
+
+test('hesap e-postası ön ad ve @ sonrası olarak bölünür; aynı ön ad başka adreste varsa bütün kalır', () => {
+  expect(epostayiBol('ali@ornek.com', ['ali@ornek.com', 'veli@ornek.com'])).toEqual(['ali', '@ornek.com'])
+  // Aynı adres listede iki kez (iki kayıt aynı hesap) çakışma sayılmaz
+  expect(epostayiBol('ali@ornek.com', ['ali@ornek.com', 'ALI@ornek.com'])).toEqual(['ali', '@ornek.com'])
+  // ali@a.com ve Ali@b.com yalnız "ali" yazılsa karışır: ikisi de bütün
+  expect(epostayiBol('ali@a.com', ['ali@a.com', 'Ali@b.com'])).toEqual(['ali@a.com', ''])
+  expect(epostayiBol('Ali@b.com', ['ali@a.com', 'Ali@b.com'])).toEqual(['Ali@b.com', ''])
+  // E-posta olmayanlar bölünmez
+  expect(epostayiBol('Bu Kişi', [])).toEqual(['Bu Kişi', ''])
+  expect(epostayiBol('@ornek.com', [])).toEqual(['@ornek.com', ''])
+  expect(epostayiBol('ali@', [])).toEqual(['ali@', ''])
 })
