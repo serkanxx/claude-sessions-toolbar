@@ -40,7 +40,15 @@ import {
   tara,
 } from './cekirdek'
 import type { DosyaGirdisi, Onbellek, Okuyucu, TaramaOrtami } from './cekirdek'
-import { ayarAlani, dilKodu, ekranGenisligi, goreceZaman, METINLER } from './metinler'
+import {
+  ayarAlani,
+  dilKodu,
+  ekranGenisligi,
+  goreceZaman,
+  masaustuOtomatikDili,
+  METINLER,
+  sistemDilleriniCoz,
+} from './metinler'
 import type { Metinler } from './metinler'
 
 const PANEL = 'oturumlar'
@@ -339,6 +347,7 @@ function tazeTara($: EngineInterface): void {
   sabitler = undefined
   hesapBilgileri = undefined
   dilKaydi = undefined
+  sistemDilleriKaydi = undefined
   taramayiBaslat($)
 }
 
@@ -362,14 +371,45 @@ async function metinleriAl($: EngineInterface): Promise<Metinler> {
 /** Son bulunan dil: TAZELIK_MS boyunca yeniden okunmaz (oturum başında, panel açılınca ve "Yenile"de okunur). */
 let dilKaydi: { zaman: number; dil: Dil } | undefined
 
-/** Ayar dosyasının tek bir üst düzey alanı; dosya yoksa ya da okunamazsa undefined. */
-async function ayarOku($: EngineInterface, yol: string | null, alan: string): Promise<string | undefined> {
+/** Ayar dosyasının metni; dosya yoksa ya da okunamazsa undefined. */
+async function ayarDosyasi($: EngineInterface, yol: string | null): Promise<string | undefined> {
   if (!yol) return undefined
   try {
-    return ayarAlani(await $.fs.read(yol), alan)
+    return await $.fs.read(yol)
   } catch {
     return undefined
   }
+}
+
+/** Ayar dosyasının tek bir üst düzey alanı; dosya yoksa ya da okunamazsa undefined. */
+async function ayarOku($: EngineInterface, yol: string | null, alan: string): Promise<string | undefined> {
+  const metin = await ayarDosyasi($, yol)
+  return metin === undefined ? undefined : ayarAlani(metin, alan)
+}
+
+/** Sistemin tercih ettiği diller: oturum boyunca bir kez sorulur ("Yenile" yeniden sorar). */
+let sistemDilleriKaydi: string[] | undefined
+
+/** Windows'ta kullanıcının dil listesi (Ayarlar > Dil ve bölge), macOS'ta AppleLanguages; sırasıyla. */
+async function sistemDilleri($: EngineInterface, sabit: Sabitler): Promise<string[]> {
+  if (sistemDilleriKaydi) return sistemDilleriKaydi
+  const sor = async (argv: string[]): Promise<string[]> => {
+    try {
+      const sonuc = await $.process.run(argv, { timeoutMs: 5000 })
+      return sonuc.exitCode === 0 ? sistemDilleriniCoz(sonuc.stdout) : []
+    } catch {
+      return []
+    }
+  }
+  let diller: string[] = []
+  if (sabit.windowsMu) {
+    diller = await sor(['reg', 'query', 'HKCU\\Control Panel\\International\\User Profile', '/v', 'Languages'])
+    if (diller.length === 0) diller = await sor(['reg', 'query', 'HKCU\\Control Panel\\Desktop', '/v', 'PreferredUILanguages'])
+  } else if (sabit.macMi) {
+    diller = await sor(['defaults', 'read', '-g', 'AppleLanguages'])
+  }
+  sistemDilleriKaydi = diller
+  return diller
 }
 
 /** Claude Code'un `language` ayarı (kullanıcı, proje ve yerel ayarların birleşimi); okunamazsa undefined. */
@@ -383,13 +423,22 @@ async function claudeCodeDili($: EngineInterface): Promise<string | undefined> {
 }
 
 /**
- * Claude'un arayüz dili, sırayla: Claude Desktop'ın dili (`config.json` → `locale`), Claude Code'un
- * `language` ayarı, LC_ALL / LC_MESSAGES / LANG. Sözlükte olan ilki seçilir; hiçbiri yoksa İngilizce.
- * Ayar dosyalarından yalnız bu alanlar alınır, gerisi tutulmaz.
+ * Claude'un arayüz dili.
+ * - Claude Desktop kuruluysa (ayar dosyası okunuyorsa) uygulamanın gösterdiği dil: Ayarlar'da seçilen
+ *   (`config.json` → `locale`); seçilmemişse uygulamanın kendi kuralıyla sistemin tercih ettiği dillerden
+ *   (bkz. `masaustuOtomatikDili`). Bu dil sözlükte yoksa İngilizce.
+ * - Kurulu değilse: Claude Code'un `language` ayarı, LC_ALL / LC_MESSAGES / LANG, sistemin tercih ettiği
+ *   diller; sözlükte olan ilki, hiçbiri yoksa İngilizce.
+ * Ayar dosyalarından yalnız dil alanı alınır, gerisi tutulmaz.
  */
 async function diliBul($: EngineInterface, sabit: Sabitler): Promise<Dil> {
+  const masaustu = await ayarDosyasi($, sabit.masaustuYapilandirmasi)
+  if (masaustu !== undefined) {
+    const secilen = ayarAlani(masaustu, 'locale')
+    if (secilen) return dilKodu(secilen) ?? 'en'
+    return masaustuOtomatikDili(await sistemDilleri($, sabit))
+  }
   const kaynaklar: (() => Promise<string | undefined>)[] = [
-    () => ayarOku($, sabit.masaustuYapilandirmasi, 'locale'),
     () => claudeCodeDili($),
     () => ayarOku($, sabit.kullaniciAyarlari, 'language'),
     () => $.env.get('LC_ALL'),
@@ -398,6 +447,10 @@ async function diliBul($: EngineInterface, sabit: Sabitler): Promise<Dil> {
   ]
   for (const kaynak of kaynaklar) {
     const bulunan = dilKodu(await kaynak().catch(() => undefined))
+    if (bulunan) return bulunan
+  }
+  for (const tercih of await sistemDilleri($, sabit)) {
+    const bulunan = dilKodu(tercih)
     if (bulunan) return bulunan
   }
   return 'en'
@@ -706,6 +759,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const sonuc = await next(e)
     await kaliciDegerleriYukle($)
+    sistemDilleriKaydi = undefined
     const m = await diliGuncelle($, true).catch(() => metinleriAl($))
     // Panel açıkken mod yeniden yüklendiyse: panel yeniden açılır (açıksa yerinde kalır), tarama sürer.
     // Açılamazsa düğme kapalı görünür; tek tıkla yeniden açılır.

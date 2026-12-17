@@ -4,11 +4,12 @@ A Claude Code plugin (a "mod") that adds a small toolbar above the prompt box in
 tab and in Claude Code in the terminal. Its **Oturumlar** (Sessions) button opens a side panel listing
 the current project's desktop and terminal sessions, including those of other accounts signed in on
 this computer, with their status (running / not finished / finished), a search box, and click-to-open.
-Its labels follow Claude's own UI language (Claude Desktop's language setting, then Claude Code's
-`language` setting, then `LC_ALL` / `LC_MESSAGES` / `LANG`, else English); 16 languages are included,
-of which only Turkish and English are reviewed (corrections go in `hooks/metinler.ts`). Session titles and
-the app's own turn summaries are data and are not translated. Unofficial community plugin; not made or
-endorsed by Anthropic.
+Its labels follow Claude's own UI language: the language Claude Desktop shows (the one picked in its
+settings, or else the one the app itself picks from the OS language list); without the desktop app,
+Claude Code's `language` setting, then `LC_ALL` / `LC_MESSAGES` / `LANG`, then the OS language list;
+English when none of these is included. 16 languages are included, of which only Turkish and English are
+reviewed (corrections go in `hooks/metinler.ts`). Session titles and the app's own turn summaries are
+data and are not translated. Unofficial community plugin; not made or endorsed by Anthropic.
 
 ---
 
@@ -63,9 +64,15 @@ oturumlar "tamamlanmadı" görünür. Arşivlenen oturumlar listelenmez.
 ## Dil
 
 Sabit yazılar (çubuk, düğmeler, süzgeçler, durum adları, açıklamalar, bildirimler) Claude'un arayüz
-dilinde görünür. Dil sırayla şuradan alınır: Claude Desktop'ın dil ayarı; yoksa Claude Code'un `language`
-ayarı; o da yoksa `LC_ALL` / `LC_MESSAGES` / `LANG`. Hiçbiri aşağıdaki dillerden değilse İngilizce.
-Oturum adları ve uygulamanın yazdığı tur özetleri veridir, çevrilmez.
+dilinde görünür. Oturum adları ve uygulamanın yazdığı tur özetleri veridir, çevrilmez.
+
+- Claude Desktop kuruluysa onun dili: Ayarlar'da seçilen dil; seçilmemişse uygulamanın kendi kuralıyla
+  sistemin tercih edilen dil listesinden. Uygulama bu durumda yalnız Almanca, İngilizce, İspanyolca,
+  Fransızca, Hintçe, Endonezce, İtalyanca, Japonca, Korece ve Portekizceyi kendiliğinden seçer; öbür
+  diller (Türkçe dahil) Ayarlar'dan seçilince gelir.
+- Claude Desktop kurulu değilse sırayla: Claude Code'un `language` ayarı, `LC_ALL` / `LC_MESSAGES` /
+  `LANG`, sistemin tercih edilen dilleri.
+- Bulunan dil aşağıdakilerden biri değilse İngilizce.
 
 Diller: Türkçe, İngilizce, Almanca, Fransızca, İspanyolca, İtalyanca, Portekizce, Felemenkçe, Rusça,
 Ukraynaca, Japonca, Korece, Çince (basitleştirilmiş ve geleneksel), Hintçe, Endonezce. Türkçe ve
@@ -83,7 +90,9 @@ Her şey bu bilgisayarda kalır; mod ağa hiçbir şey göndermez.
   `~/.claude.json`, `~/.claude.json.backup` ve `~/.claude/backups/` (yalnız hesapların e-posta ve adı).
 - Dil için okur: `%APPDATA%\Claude\config.json` (yalnız arayüz dili `locale`), Claude Code'un `language`
   ayarı ve `~/.claude/settings.json` (yalnız `language`), `LC_ALL`, `LC_MESSAGES`, `LANG`. Bu dosyaların
-  başka hiçbir alanı tutulmaz.
+  başka hiçbir alanı tutulmaz. Sistemin dil listesi gerekirse (yukarıdaki kural) bir kez sorulur:
+  `reg query "HKCU\Control Panel\International\User Profile" /v Languages` (macOS'ta
+  `defaults read -g AppleLanguages`).
 - Çalıştırır: `tasklist` (hangi oturumun çalıştığını anlamak için), `rundll32 url.dll,FileProtocolHandler`
   (`claude://` bağlantısını açmak için), `cmd /c start … claude --resume …` (oturumu açmak için).
 - Elle verilen durumlar, hesap adları ve tarama önbelleği modun kendi deposunda (`$.store`) tutulur.

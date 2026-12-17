@@ -4,7 +4,17 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { AyrintiKodu, HataKodu } from '../types'
-import { ayarAlani, DILLER, dilKodu, dilSec, ekranGenisligi, goreceZaman, METINLER } from './metinler'
+import {
+  ayarAlani,
+  DILLER,
+  dilKodu,
+  dilSec,
+  ekranGenisligi,
+  goreceZaman,
+  masaustuOtomatikDili,
+  METINLER,
+  sistemDilleriniCoz,
+} from './metinler'
 
 test('yerel ayar ve dil adı sözlükteki dile çevrilir', () => {
   expect(dilKodu('tr')).toBe('tr')
@@ -34,6 +44,25 @@ test('dil seçimi: sözlükte olan ilk kaynak, hiçbiri yoksa İngilizce', () =>
   expect(dilSec([undefined, 'am', 'fr_FR.UTF-8', 'tr'])).toBe('fr')
   expect(dilSec(['C', undefined])).toBe('en')
   expect(dilSec([])).toBe('en')
+})
+
+test('dil seçilmemiş Claude Desktop gibi: sistem dillerinden yalnız otomatik dillerle tam ya da temel eşleşme', () => {
+  expect(masaustuOtomatikDili(['tr', 'en-US'])).toBe('en')
+  expect(masaustuOtomatikDili(['tr-TR'])).toBe('en')
+  expect(masaustuOtomatikDili(['de-AT', 'en-US'])).toBe('de')
+  expect(masaustuOtomatikDili(['pt-PT'])).toBe('pt')
+  expect(masaustuOtomatikDili(['es-419'])).toBe('es')
+  expect(masaustuOtomatikDili(['ja'])).toBe('ja')
+  expect(masaustuOtomatikDili(['ru-RU', 'fr-CA'])).toBe('fr')
+  expect(masaustuOtomatikDili([])).toBe('en')
+})
+
+test('sistem dil listesi: Windows kayıt defteri ve macOS AppleLanguages çıktısı', () => {
+  const reg = '\r\nHKEY_CURRENT_USER\\Control Panel\\International\\User Profile\r\n    Languages    REG_MULTI_SZ    tr\\0en-US\r\n\r\n'
+  expect(sistemDilleriniCoz(reg)).toEqual(['tr', 'en-US'])
+  expect(sistemDilleriniCoz('    PreferredUILanguages    REG_MULTI_SZ    de-DE\r\n')).toEqual(['de-DE'])
+  expect(sistemDilleriniCoz('(\n    "tr-TR",\n    en,\n    "zh-Hans-CN"\n)\n')).toEqual(['tr-TR', 'en', 'zh-Hans-CN'])
+  expect(sistemDilleriniCoz('ERROR: The system was unable to find the specified registry key or value.')).toEqual([])
 })
 
 test('ayar dosyasından yalnız istenen üst düzey alan alınır', () => {

@@ -1348,6 +1348,50 @@ export function dilSec(adaylar: readonly (string | undefined)[]): Dil {
 }
 
 /**
+ * Claude Desktop'ta Ayarlar'dan dil seçilmemişse uygulamanın sistemin tercih ettiği dillerden kendiliğinden
+ * seçebildiği diller: bölge kodlu çeviri dosyası olanlar (17 Ara 2026'daki sürümde). Öbür dilleri (Türkçe
+ * dahil) uygulama yalnız açıkça seçilince kullanır.
+ */
+export const MASAUSTU_OTOMATIK_DILLER = ['de-DE', 'en-US', 'es-ES', 'fr-FR', 'hi-IN', 'id-ID', 'it-IT', 'ja-JP', 'ko-KR', 'pt-BR'] as const
+
+/**
+ * Dil seçilmemiş Claude Desktop'ın göstereceği dil, uygulamanın kendi kuralıyla: sistemin tercih ettiği
+ * dillerden sırayla, otomatik dillerden biriyle tam ya da temel dili aynı (`de-AT` → `de-DE`) ilki; hiçbiri
+ * yoksa İngilizce.
+ */
+export function masaustuOtomatikDili(tercihler: readonly string[]): Dil {
+  for (const tercih of tercihler) {
+    const kucuk = tercih.trim().toLowerCase().replace(/_/g, '-')
+    const taban = kucuk.split('-')[0] ?? ''
+    const eslesen =
+      MASAUSTU_OTOMATIK_DILLER.find(d => d.toLowerCase() === kucuk) ??
+      MASAUSTU_OTOMATIK_DILLER.find(d => d.toLowerCase().startsWith(`${taban}-`))
+    if (eslesen) return dilKodu(eslesen) ?? 'en'
+  }
+  return 'en'
+}
+
+/**
+ * Sistemin tercih ettiği diller: Windows'ta `reg query … /v Languages` (REG_MULTI_SZ, `tr\0en-US`), macOS'ta
+ * `defaults read -g AppleLanguages` (`( "tr-TR", en )`) çıktısından, sırasıyla.
+ */
+export function sistemDilleriniCoz(cikti: string): string[] {
+  const kayit = /REG_MULTI_SZ[ \t]+([^\r\n]*)/.exec(cikti)
+  if (kayit) {
+    return (kayit[1] ?? '')
+      .split('\\0')
+      .map(s => s.trim())
+      .filter(s => /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/.test(s))
+  }
+  const diller: string[] = []
+  for (const satir of cikti.split(/\r?\n/)) {
+    const m = /^\s*"?([A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*)"?\s*,?\s*$/.exec(satir)
+    if (m?.[1]) diller.push(m[1])
+  }
+  return diller
+}
+
+/**
  * JSON ayar dosyasının üst düzeydeki tek bir metin alanı (Claude Desktop `config.json` → `locale`,
  * Claude Code `settings.json` → `language`). Dosyanın geri kalanı tutulmaz.
  */

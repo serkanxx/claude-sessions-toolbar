@@ -94,19 +94,30 @@ type Kayitlar = {
   kapanan: string[]
 }
 
+/** Dil kaynakları: değiştirilebilir, sonraki dil okuması yeni değeri görür. */
+type DilKaynaklari = {
+  /** Claude Desktop'ın ayar dosyası: `locale` Ayarlar'da seçilen dil; null: Claude Desktop kurulu değil. */
+  masaustu: { locale?: string } | null
+  /** Windows'un tercih edilen dil listesi (`reg query … User Profile /v Languages`). */
+  sistemDilleri: string[]
+}
+
 type Secenekler = {
   reddedilenKlasor?: string
-  /** Claude Desktop'ın arayüz dili; null: masaüstü ayar dosyası yok. */
-  yerel?: string | null
+  masaustu?: { locale?: string } | null
+  sistemDilleri?: string[]
   /** Claude Code'un `language` ayarı (/config satırı). */
   dilAyari?: string
   ortamDegiskenleri?: Record<string, string>
 }
 
 /** Sahte Windows ortamı: dosya ağacı, ortam değişkenleri, saat, depo, süreç, panel ve bildirimler. */
-function ortamKur(on: On, secenek: Secenekler = {}): Kayitlar & { saat: ReturnType<typeof mock.clock>; dil: { yerel: string | null } } {
+function ortamKur(on: On, secenek: Secenekler = {}): Kayitlar & { saat: ReturnType<typeof mock.clock>; dil: DilKaynaklari } {
   const kayitlar: Kayitlar = { calistirilan: [], bildirimler: [], acilan: [], basliklar: [], kapanan: [] }
-  const dil = { yerel: secenek.yerel === undefined ? 'tr' : secenek.yerel }
+  const dil: DilKaynaklari = {
+    masaustu: secenek.masaustu === undefined ? { locale: 'tr' } : secenek.masaustu,
+    sistemDilleri: secenek.sistemDilleri ?? ['tr', 'en-US'],
+  }
   const saat = mock.clock(on, { now: T })
   mock.store(on)
   mock.env(on, { USERPROFILE: 'C:\\ev', APPDATA: 'C:\\ev\\AppData\\Roaming', ...secenek.ortamDegiskenleri })
@@ -131,8 +142,17 @@ function ortamKur(on: On, secenek: Secenekler = {}): Kayitlar & { saat: ReturnTy
   })
   on('process.run', (_, e) => {
     kayitlar.calistirilan.push({ argv: e.argv, cwd: e.init?.cwd })
-    const stdout = e.argv[0] === 'tasklist' ? '"claude.exe","100","Console","1","1 K"\r\n' : ''
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const yanit = (exitCode: number, stdout: string) => ({
+      value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+    })
+    if (e.argv[0] === 'reg') {
+      if (e.argv.includes('Languages') && dil.sistemDilleri.length > 0) {
+        const deger = dil.sistemDilleri.join('\\0')
+        return yanit(0, `\r\nHKEY_CURRENT_USER\\Control Panel\\International\\User Profile\r\n    Languages    REG_MULTI_SZ    ${deger}\r\n\r\n`)
+      }
+      return yanit(1, '')
+    }
+    return yanit(0, e.argv[0] === 'tasklist' ? '"claude.exe","100","Console","1","1 K"\r\n' : '')
   })
   on('ui.toast', (_, e) => {
     kayitlar.bildirimler.push(e.text)
@@ -160,8 +180,8 @@ function ortamKur(on: On, secenek: Secenekler = {}): Kayitlar & { saat: ReturnTy
   on('fs.read', (_, e) => {
     const yol = duzYol(e.path)
     if (yol === MASAUSTU_AYARLARI) {
-      if (dil.yerel === null) throw new Error(`ENOENT: ${e.path}`)
-      return { value: j({ locale: dil.yerel, 'oauth:tokenCache': 'okunmamali', userThemeMode: 'system' }) }
+      if (dil.masaustu === null) throw new Error(`ENOENT: ${e.path}`)
+      return { value: j({ ...dil.masaustu, 'oauth:tokenCache': 'okunmamali', userThemeMode: 'system' }) }
     }
     const metin = DOSYALAR[yol]
     if (metin === undefined) throw new Error(`ENOENT: ${e.path}`)
@@ -405,7 +425,7 @@ test('okunamayan klasör kırmızı hata satırı verir, kalan oturumlar listele
 // ---------------------------------------------------------------- dil
 
 test('Claude İngilizceyse sabit yazılar İngilizce; oturum adları ve uygulamanın özetleri çevrilmez', async ($, on) => {
-  const ortam = await kur($, on, { yerel: 'en-US' })
+  const ortam = await kur($, on, { masaustu: { locale: 'en-US' } })
   const { bant, panel } = await paneliAc($, ortam.saat)
   expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sessions')
   expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).not.toContain('Oturumlar')
@@ -438,7 +458,7 @@ test('uygulamanın dili değişince yazılar "Yenile"de yeni dile geçer, açık
   const ortam = await kur($, on)
   const { bant, panel } = await paneliAc($, ortam.saat)
   expect((await panel.find({ key: 'yenile' }))?.props.label).toBe('Yenile')
-  ortam.dil.yerel = 'de-DE'
+  ortam.dil.masaustu = { locale: 'de-DE' }
   await panel.press({ key: 'yenile' })
   await ortam.saat.settle()
   expect((await panel.find({ key: 'yenile' }))?.props.label).toBe('Aktualisieren')
@@ -450,37 +470,63 @@ test('uygulamanın dili değişince yazılar "Yenile"de yeni dile geçer, açık
   await bant.unmount()
 })
 
-test('dil sırası: tanınmayan masaüstü dili geçilir; Claude Code ayarı, sonra LANG; hiçbiri yoksa İngilizce', async ($, on) => {
-  const yazi = async () => {
-    const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
-    const cizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
-    await bant.unmount()
-    return cizim
-  }
-  const ortam = await kur($, on, { yerel: 'am', dilAyari: 'japanese', ortamDegiskenleri: { LANG: 'de_DE.UTF-8' } })
-  expect(await yazi()).toContain('セッション')
-  // Masaüstü ayar dosyası yoksa ve Claude Code ayarı Japonca ise yine Japonca
-  ortam.dil.yerel = null
+/** Çubuğu çizip yazısını döndürür. */
+async function cubukYazisi($: Engine): Promise<string> {
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  const cizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
+  await bant.unmount()
+  return cizim
+}
+
+/** Oturumu yeniden başlatır: dil kaynakları baştan okunur. */
+async function yenidenBaslat($: Engine): Promise<void> {
   await $.session.start({ cwd: KLASOR, surface: 'desktop', isInteractive: true })
-  expect(await yazi()).toContain('セッション')
+}
+
+test('Claude Desktop kuruluysa onun dili: Ayarlar\'da seçilmemişse sistem dillerinden, uygulamanın kuralıyla', async ($, on) => {
+  // Türkçe Windows, dil seçilmemiş: uygulama Türkçeyi kendiliğinden seçmez, İngilizce açılır
+  const ortam = await kur($, on, { masaustu: {}, sistemDilleri: ['tr', 'en-US'] })
+  expect(await cubukYazisi($)).toContain('Sessions')
+  expect(ortam.calistirilan.some(c => c.argv[0] === 'reg' && c.argv.includes('Languages'))).toBe(true)
+  // Avusturya Almancası: uygulama de-DE'yi seçer
+  ortam.dil.sistemDilleri = ['de-AT', 'en-US']
+  await yenidenBaslat($)
+  expect(await cubukYazisi($)).toContain('Sitzungen')
+  // Ayarlar'da Türkçe seçilmişse sistem dillerine bakılmaz
+  ortam.dil.masaustu = { locale: 'tr' }
+  ortam.dil.sistemDilleri = ['ja-JP']
+  await yenidenBaslat($)
+  expect(await cubukYazisi($)).toContain('Oturumlar')
 })
 
-test('masaüstü ayarı ve Claude Code ayarı yoksa LANG okunur', async ($, on) => {
-  await kur($, on, { yerel: null, ortamDegiskenleri: { LANG: 'de_DE.UTF-8' } })
-  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
-  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sitzungen')
-  await bant.unmount()
+test('Claude Desktop\'ta seçilen dil sözlükte yoksa İngilizce (Claude Code ayarı ve LANG uygulamanın dilini değiştirmez)', async ($, on) => {
+  await kur($, on, { masaustu: { locale: 'am' }, dilAyari: 'japanese', ortamDegiskenleri: { LANG: 'de_DE.UTF-8' } })
+  expect(await cubukYazisi($)).toContain('Sessions')
 })
 
-test('hiçbir dil kaynağı yoksa İngilizce', async ($, on) => {
-  await kur($, on, { yerel: 'am' })
-  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
-  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sessions')
-  await bant.unmount()
+test('Claude Desktop yoksa sırayla Claude Code ayarı, LANG, sistem dilleri; hiçbiri yoksa İngilizce', async ($, on) => {
+  const ortam = await kur($, on, { masaustu: null, dilAyari: 'japanese', ortamDegiskenleri: { LANG: 'de_DE.UTF-8' }, sistemDilleri: ['tr-TR'] })
+  expect(await cubukYazisi($)).toContain('セッション')
+  ortam.dil.sistemDilleri = []
+  await yenidenBaslat($)
+  expect(await cubukYazisi($)).toContain('セッション')
+})
+
+test('Claude Desktop ve Claude Code ayarı yoksa LANG okunur', async ($, on) => {
+  await kur($, on, { masaustu: null, ortamDegiskenleri: { LANG: 'de_DE.UTF-8' } })
+  expect(await cubukYazisi($)).toContain('Sitzungen')
+})
+
+test('Claude Desktop, Claude Code ayarı ve LANG yoksa sistem dillerinden sözlükte olan ilki; o da yoksa İngilizce', async ($, on) => {
+  const ortam = await kur($, on, { masaustu: null, sistemDilleri: ['tr-TR', 'en-US'] })
+  expect(await cubukYazisi($)).toContain('Oturumlar')
+  ortam.dil.sistemDilleri = []
+  await yenidenBaslat($)
+  expect(await cubukYazisi($)).toContain('Sessions')
 })
 
 test('yazının tıklanınca sayıldığı genişlik dile göre: geniş harfli Japonca yazıda daha uzun', async ($, on) => {
-  const ortam = await kur($, on, { yerel: 'ja-JP' })
+  const ortam = await kur($, on, { masaustu: { locale: 'ja-JP' } })
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
   await bant.resize({ columns: 80, rows: 1 })
   // "セッション": 5 geniş harf = 10 sütun (+3): 12. sütun hâlâ yazının parçası
