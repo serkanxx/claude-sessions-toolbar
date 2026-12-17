@@ -8,8 +8,9 @@
 //   ekler, ⊘ listeden gizler (yeni etkinlik olunca satır geri gelir).
 // - Takılan oturum (10 dk'dan uzun onay bekleyen ya da turu yarıda kalan) kırmızı işaretlenir; aynı
 //   dosyayı değiştiren açık oturumlar uyarı satırı alır (commit'lenmemiş dosyalar).
-// - Terminal oturumu bitince ya da onay isteyince bildirim (masaüstü oturumlarını uygulama kendisi
-//   bildirir); durum satırında sayım; `/oturumlar` paneli açar/kapatır.
+// - Oturum bitince ya da onay isteyince bildirim: terminal oturumunda sistem bildirimi ve ses, masaüstü
+//   oturumunda uygulama içi kısa bildirim (sistem bildirimini uygulama kendisi verir); durum satırında
+//   sayım; `/oturumlar` paneli açar/kapatır.
 // - Sabit yazılar Claude'un arayüz dilindedir (bkz. ./metinler.ts); oturum adları ve özetler çevrilmez.
 //
 // Tarama oturum boyunca arka planda adım adım yapılır (panel açıkken sık, kapalıyken seyrek; bkz.
@@ -57,6 +58,7 @@ import {
   ozetSay,
   SABIT_GRUP,
   satirDegeri,
+  say,
   satirlariHazirla,
   takilmaBaslangici,
   TEK_GRUP,
@@ -378,7 +380,12 @@ async function kirliDosyalar($: EngineInterface, kok: string, simdi: number): Pr
   if (eski && simdi - eski.zaman < KIRLI_TAZELIK_MS) return eski.dosyalar
   let dosyalar: Set<string> | null = null
   try {
-    const sonuc = await $.process.run(['git', '-C', kok, 'status', '--porcelain=v1', '-z'], { timeoutMs: 15_000 })
+    // --no-optional-locks: paylaşılan çalışma kopyasında index.lock alınmasın, öbür oturumların git add / commit'i
+    // takılmasın. --untracked-files=all: izlenmeyen klasördeki yeni dosya klasör olarak değil, kendi adıyla gelsin.
+    const sonuc = await $.process.run(
+      ['git', '--no-optional-locks', '-C', kok, 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+      { timeoutMs: 15_000 },
+    )
     if (sonuc.exitCode === 0) dosyalar = kirliDosyalariCoz(sonuc.stdout, kok)
   } catch {
     dosyalar = null
@@ -451,7 +458,7 @@ async function taramaAdimi($: EngineInterface): Promise<void> {
     const eski = await read($, liste)
     // Göreli zamanlar ("5 dk önce") eskimesin diye içerik aynı olsa da dakikada bir yazılır.
     if (!ayniIcerik(eski, yeni) || simdi - eski.guncellendi > 60_000) await update($, liste, () => yeni)
-    bekle = sonuc.kalanIs > 0 ? DEVAM_MS : acikMi ? YENILEME_MS : KAPALI_YENILEME_MS
+    bekle = sonuc.kalanIs > 0 || sonuc.duzenlemeKaldi ? DEVAM_MS : acikMi ? YENILEME_MS : KAPALI_YENILEME_MS
     const ilkTaramaYeniBitti = sonuc.kalanIs === 0 && eski.kalanIs > 0
     // Kapalıyken önbellek seyrek kaydedilir: her açık oturum aynı depoya yazar.
     const kayitAraligi = acikMi ? 60_000 : 5 * 60_000
@@ -537,18 +544,34 @@ async function bildir($: EngineInterface, anahtar: string, b: BekleyenOlay, simd
   if (mod === 'kapali') return
   if (!(await olayiSahiplen($, anahtar, simdi))) return
   const m = await metinleriAl($)
-  const veri = await read($, liste)
-  const satir = veri.oturumlar.find(o => o.cliKimligi === b.kayit.oturum)
-  const ad = satir?.baslik || b.kayit.ad || m.basliksiz
+  const ad = oturumAdi(await read($, liste), b.kayit, m)
   const metin = b.olay === 'bitti' ? m.bitti(ad) : m.onayBekliyor(ad)
   const gonderim = await $.ui.notify(metin, { title: m.oturumlar, key: `oturum-${b.kayit.oturum}` }).catch(() => undefined)
   if (!gonderim?.isSent) $.ui.toast(metin)
   if (mod === 'sesli') void $.audio.play({ asset: SES_DOSYASI }).catch(() => undefined)
 }
 
+/** Oturumun listedeki adı; yoksa kayıttaki ad ya da "Başlıksız oturum". */
+function oturumAdi(veri: OturumListesi, k: CanliKayit, m: Metinler): string {
+  const satir = veri.oturumlar.find(o => o.cliKimligi === k.oturum || (k.masaustuKimligi !== '' && o.masaustuKimligi === k.masaustuKimligi))
+  return satir?.baslik || k.ad || m.basliksiz
+}
+
 /**
- * Çalışan oturum kayıtlarını izler: bu projenin terminal oturumu bitince (busy → idle) ya da onay
- * isteyince (→ waiting) bildirir; bir oturumun durumu değişince listeyi hemen yeniler.
+ * Masaüstü oturumu bitince ya da onay isteyince: uygulama içinde kısa bildirim, her açık oturum kendi
+ * görünümünde (yalnız önde olan görünür). Yerel bildirim ve ses yok: uygulama, arka plandayken bunları
+ * kendisi verir (çift bildirim olmasın).
+ */
+async function masaustuOlayiniGoster($: EngineInterface, k: CanliKayit, olay: 'bitti' | 'onay'): Promise<void> {
+  if ((await read($, bildirimModu)) === 'kapali') return
+  const m = await metinleriAl($)
+  const ad = oturumAdi(await read($, liste), k, m)
+  $.ui.toast(olay === 'bitti' ? m.bitti(ad) : m.onayBekliyor(ad))
+}
+
+/**
+ * Çalışan oturum kayıtlarını izler: bu projenin bir oturumu bitince (busy → idle) ya da onay isteyince
+ * (→ waiting) bildirir; bir oturumun durumu değişince listeyi hemen yeniler.
  */
 async function izlemeAdimi($: EngineInterface): Promise<void> {
   if (izlemeSuruyor) return
@@ -587,9 +610,11 @@ async function izlemeAdimi($: EngineInterface): Promise<void> {
       for (const k of kayitlar) {
         const once = onceki.get(k.oturum)
         if (once !== k.durum) degisti = true
-        if (once === undefined || k.oturum === sabit.buOturumKimligi || !terminalKaydiMi(k)) continue
+        if (once === undefined || k.oturum === sabit.buOturumKimligi) continue
         const olay = once === 'busy' && k.durum === 'idle' ? 'bitti' : once !== 'waiting' && k.durum === 'waiting' ? 'onay' : undefined
-        if (olay) bekleyenOlaylar.set(`${k.oturum}:${olay}:${k.guncellendi}`, { kayit: k, olay, ilk: simdi })
+        if (!olay) continue
+        if (terminalKaydiMi(k)) bekleyenOlaylar.set(`${k.oturum}:${olay}:${k.guncellendi}`, { kayit: k, olay, ilk: simdi })
+        else await masaustuOlayiniGoster($, k, olay).catch(() => undefined)
       }
       const masaustundeyim = kayitlar.some(k => k.oturum === sabit.buOturumKimligi && k.masaustuKimligi !== '')
       for (const [anahtar, b] of [...bekleyenOlaylar]) {
@@ -609,10 +634,17 @@ async function izlemeAdimi($: EngineInterface): Promise<void> {
   } finally {
     izlemeSuruyor = false
   }
-  ;(izlemeZamanlayici as Timer | undefined)?.cancel()
   izlemeZamanlayici = $.clock.after(IZLEME_MS, () => {
     void izlemeAdimi($)
   })
+}
+
+/** İzlemeyi başlatır; bekleyen zamanlayıcı iptal edilir (ikinci bir 3 sn zinciri açılmasın). */
+function izlemeyiBaslat($: EngineInterface): void {
+  ;(izlemeZamanlayici as Timer | undefined)?.cancel()
+  izlemeZamanlayici = undefined
+  if (izlemeSuruyor) return
+  void izlemeAdimi($)
 }
 
 // ---------------------------------------------------------------- durum satırı ve sayaç
@@ -622,7 +654,10 @@ let sonDurumSatiri: string | undefined | null = null
 /** Çubuk ve durum satırı için özet: panelle aynı hesap (gizlenenler sayılmaz). */
 async function ozetiHesapla($: EngineInterface, simdi: number): Promise<Ozet> {
   const veri = await read($, liste)
-  return ozetSay(satirlariHazirla(veri.oturumlar, await read($, isaretler), await read($, notlar), await read($, gizlenenler), simdi))
+  return ozetSay(
+    satirlariHazirla(veri.oturumlar, await read($, isaretler), await read($, notlar), await read($, gizlenenler), simdi),
+    simdi,
+  )
 }
 
 /** "Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı · 1 dosyada çakışma"; hepsi sıfırsa boş. */
@@ -1094,7 +1129,7 @@ export const register: Register = on => {
     }
     // Tarama ve izleme oturum boyunca arka planda: sayaç, durum satırı ve bildirimler panel kapalıyken de.
     taramayiBaslat($)
-    void izlemeAdimi($)
+    izlemeyiBaslat($)
     return sonuc
   })
 
@@ -1230,13 +1265,14 @@ export const register: Register = on => {
       adlar[kimlik] ||
       (kimlik === buHesapKimligi ? m.buHesap : m.digerHesap(kimlik.slice(0, 6)))
     const satirlar = satirlariHazirla(veri.oturumlar, await read($, isaretler), await read($, notlar), await read($, gizlenenler), simdi)
-    const ozet = ozetSay(satirlar)
+    // Özet satırı paneldeki tüm sayıları gösterir (çubuktaki ⌛ yalnız son 7 gün).
+    const tumu = say(satirlar.filter(s => !s.gizli))
 
     if (e.props.placement === 'widget') {
       return (
         <Box flexDirection="column">
           <Text bold>{m.oturumlar}</Text>
-          <Text dimColor>{m.ozet(ozet.calisan, ozet.bekleyen, satirlar.filter(s => !s.gizli && s.etkin === 'tamamlandi').length)}</Text>
+          <Text dimColor>{m.ozet(tumu.calisiyor, tumu.bekliyor, tumu.tamamlandi)}</Text>
         </Box>
       )
     }
@@ -1550,7 +1586,7 @@ export const register: Register = on => {
         </Box>
         <Text size="caption" dimColor>
           {projeAdi ? `${projeAdi} · ` : ''}
-          {m.ozet(ozet.calisan, ozet.bekleyen, satirlar.filter(s => !s.gizli && s.etkin === 'tamamlandi').length)}
+          {m.ozet(tumu.calisiyor, tumu.bekliyor, tumu.tamamlandi)}
           {altBilgi ? ` · ${altBilgi}` : ''}
         </Text>
         <Box flexDirection="row" gap="xs" flexWrap="wrap" alignItems="center">

@@ -43,8 +43,8 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 
 ## Kullanım
 
-- **Oturumlar** ve yanındaki **sayaç** (↻ çalışan, ⌛ tamamlanmayan, ⚠ takılan): yandaki paneli açar /
-  kapatır. `/oturumlar` komutu da aynısını yapar.
+- **Oturumlar** ve yanındaki **sayaç** (↻ çalışan, ⌛ son 7 günde etkinliği olan tamamlanmayan, ⚠ takılan):
+  yandaki paneli açar / kapatır. `/oturumlar` komutu da aynısını yapar. Paneldeki süzgeç tüm sayıyı gösterir.
 - **Sağdaki ▾**: çubuğu tamamen kapatır; istem kutusunun sağında yalnız **▴** kalır, ona tıklayınca çubuk
   geri gelir. Ok görünmezse (dar pencere) sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir.
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
@@ -61,10 +61,11 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
   kırmızı işaretlenir, ne kadar süredir takılı olduğu yazar.
 - **Çakışma uyarısı**: iki açık oturum aynı dosyayı (son 3 saatte) değiştirdiyse ve dosya henüz
   commit'lenmediyse ikisinin satırında "⚠ dosya · başka oturum da değiştirdi: …" yazar.
-- **Bildirim**: bu projenin bir terminal oturumu bitince ya da onay isteyince bildirim ve kısa bir ses.
-  Masaüstü oturumlarını Claude Desktop zaten kendisi bildirir (Ayarlar → Bildirimler); çift bildirim
-  olmasın diye onlar için bildirilmez. Paneldeki 🔔 düğmesi sesli / sessiz / kapalı arasında geçer.
-  Birden çok oturum açıkken bildirim yalnız birinden gelir.
+- **Bildirim**: bu projenin bir oturumu bitince ya da onay isteyince.
+  - Terminal oturumu: sistem bildirimi ve kısa bir ses; birden çok oturum açıkken yalnız birinden gelir.
+  - Masaüstü oturumu: yalnız uygulama içinde kısa bildirim (ses yok). Uygulama arka plandayken sistem
+    bildirimini ve sesini Claude Desktop kendisi verir (Ayarlar → Bildirimler); çift bildirim olmasın diye.
+  - Paneldeki 🔔 düğmesi sesli / sessiz / kapalı arasında geçer.
 - **Durum satırı**: istem kutusunun altında "Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı ·
   1 dosyada çakışma" (sıfırlar yazılmaz).
 - **Oturuma tıklamak** (satırın simge dışındaki her yeri) açar: bu hesabın masaüstü oturumu Claude
@@ -114,7 +115,8 @@ Her şey bu bilgisayarda kalır; mod ağa hiçbir şey göndermez.
   okur (ilk seferde sondan en çok 2 MB, sonra yalnız eklenen kısım).
 - Çalıştırır: `tasklist` (hangi oturumun çalıştığını anlamak için), `rundll32 url.dll,FileProtocolHandler`
   (`claude://` bağlantısını açmak için), `cmd /c start … claude --resume …` (oturumu açmak için),
-  `git status --porcelain` (yalnız iki açık oturum aynı dosyayı değiştirdiyse, dosya commit'lenmiş mi diye).
+  `git --no-optional-locks status --porcelain` (yalnız iki açık oturum aynı dosyayı değiştirdiyse, dosya
+  commit'lenmiş mi diye; kilit dosyası almaz, öbür oturumların git işlerini engellemez).
 - Elle verilen durumlar, hesap adları, notlar, sabitlenenler, gizlenenler, tercihler ve tarama önbelleği
   modun kendi deposunda (`$.store`) tutulur; paralel oturumlar birbirinin değişikliğini silmez.
 - Tarama oturum boyunca arka planda sürer (panel açıkken 4 sn, kapalıyken 20 sn'de bir; çalışan oturum

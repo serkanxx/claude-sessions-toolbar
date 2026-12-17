@@ -118,7 +118,10 @@ export type GrupModu = 'yok' | 'tarih' | 'worktree' | 'hesap'
 /** Tarih grupları (yerel saate göre). */
 export type TarihGrubu = 'bugun' | 'dun' | 'buHafta' | 'buAy' | 'eski'
 
-/** Bildirim: sesli, sessiz ya da kapalı. Yalnız terminal oturumları için (masaüstünü uygulama zaten bildirir). */
+/**
+ * Bildirim: sesli, sessiz ya da kapalı. Terminal oturumlarında sistem bildirimi (+ ses); masaüstü oturumlarında
+ * yalnız uygulama içi kısa bildirim (sistem bildirimini uygulama kendisi verir).
+ */
 export type BildirimModu = 'sesli' | 'sessiz' | 'kapali'
 
 /** Taramanın son sonucu. */

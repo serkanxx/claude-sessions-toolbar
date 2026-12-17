@@ -85,9 +85,16 @@ export function say(satirlar: readonly GorunumSatiri[]): Sayilar {
   return sayilar
 }
 
+/**
+ * Çubuktaki ⌛ yalnız bu süre içinde etkinliği olan tamamlanmayanları sayar: özeti olmayan eski oturumlar
+ * (gerçek veride ~500) sayacı anlamsızlaştırmasın. Paneldeki süzgeç tüm sayıyı gösterir.
+ */
+export const SAYAC_PENCERESI_MS = 7 * 24 * 60 * 60_000
+
 /** Çubuk ve durum satırı için özet; gizlenen satırlar sayılmaz. */
 export type Ozet = {
   calisan: number
+  /** Son 7 günde etkinliği olan tamamlanmayanlar. */
   bekleyen: number
   /** Şu an onay ya da yanıt bekleyen açık oturumlar. */
   onay: number
@@ -96,13 +103,13 @@ export type Ozet = {
   cakisma: number
 }
 
-export function ozetSay(satirlar: readonly GorunumSatiri[]): Ozet {
+export function ozetSay(satirlar: readonly GorunumSatiri[], simdi: number): Ozet {
   const ozet: Ozet = { calisan: 0, bekleyen: 0, onay: 0, takilan: 0, cakisma: 0 }
   const cakisanDosyalar = new Set<string>()
   for (const s of satirlar) {
     if (s.gizli) continue
     if (s.etkin === 'calisiyor') ozet.calisan++
-    if (s.etkin === 'bekliyor') ozet.bekleyen++
+    if (s.etkin === 'bekliyor' && simdi - s.o.sonEtkinlik <= SAYAC_PENCERESI_MS) ozet.bekleyen++
     if (s.etkin === 'bekliyor' && s.o.canli && s.o.ayrintiKodu === 'onay-bekliyor') ozet.onay++
     if (s.takildi) ozet.takilan++
     for (const c of s.o.cakismalar) cakisanDosyalar.add(dosyaAnahtari(c.dosya))

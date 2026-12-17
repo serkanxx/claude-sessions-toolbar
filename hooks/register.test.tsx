@@ -206,7 +206,7 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
       return yanit(1, '')
     }
     if (e.argv[0] === 'git') return yanit(0, git.cikti)
-    return yanit(0, e.argv[0] === 'tasklist' ? '"claude.exe","100","Console","1","1 K"\r\n"claude.exe","200","Console","1","1 K"\r\n' : '')
+    return yanit(0, e.argv[0] === 'tasklist' ? '"claude.exe","100","Console","1","1 K"\r\n"claude.exe","200","Console","1","1 K"\r\n"claude.exe","300","Console","1","1 K"\r\n' : '')
   })
   on('ui.toast', (_, e) => {
     kayitlar.bildirimler.push(e.text)
@@ -247,6 +247,11 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
 /** Terminal oturumunu (CLI_T) çalışır gösterir: kaydı `~/.claude/sessions` altında. */
 function terminalCalisiyor(dosyalar: Record<string, string>, durum: 'busy' | 'idle' | 'waiting', zaman = T): void {
   dosyalar[TERMINAL_CANLI] = j({ pid: 200, sessionId: CLI_T, cwd: KLASOR, entrypoint: 'cli', status: durum, name: '', updatedAt: zaman, statusUpdatedAt: zaman })
+}
+
+/** Başka bir masaüstü oturumunu (Biten iş) çalışır gösterir. */
+function masaustuCalisiyor(dosyalar: Record<string, string>, durum: 'busy' | 'idle' | 'waiting', zaman = T): void {
+  dosyalar['/ev/.claude/sessions/300.json'] = j({ pid: 300, sessionId: CLI_BITTI, cwd: KLASOR, entrypoint: 'claude-desktop', hostSessionId: L_BITTI, status: durum, name: '', updatedAt: zaman, statusUpdatedAt: zaman })
 }
 
 /** Ortamı kurar ve oturumu başlatır (dil oturum başında bulunur; tarama ve izleme başlar). */
@@ -626,6 +631,19 @@ test('terminal oturumu bitince ve onay isteyince bildirim gelir (sesli); kapalı
   expect(ortam.yerelBildirimler.length).toBe(2)
   await panel.unmount()
   await bant.unmount()
+})
+
+test('masaüstü oturumu bitince uygulama içinde kısa bildirim; yerel bildirim ve ses yok (uygulama kendisi verir)', async ($, on) => {
+  const ortam = await kur($, on)
+  masaustuCalisiyor(ortam.dosyalar, 'busy')
+  await ortam.saat.advance(3000)
+  await ortam.saat.settle()
+  masaustuCalisiyor(ortam.dosyalar, 'idle', T + 5000)
+  await ortam.saat.advance(3000)
+  await ortam.saat.settle()
+  expect(ortam.bildirimler).toEqual(['✓ Biten iş bitti'])
+  expect(ortam.yerelBildirimler).toEqual([])
+  expect(ortam.sesler).toEqual([])
 })
 
 test('10 dakikadan uzun onay bekleyen oturum takıldı: kırmızı işaret, çubukta ⚠ ve durum satırında', async ($, on) => {

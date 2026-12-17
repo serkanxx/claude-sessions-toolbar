@@ -118,8 +118,10 @@ export type CanliKayit = {
 
 export type TaramaSonucu = {
   oturumlar: OturumSatiri[]
-  /** Bütçe yetmediği için bu turda okunamayan dosya sayısı. */
+  /** Bütçe yetmediği için bu turda okunamayan dosya sayısı (açık oturumların düzenlemeleri hariç). */
   kalanIs: number
+  /** Açık oturumların düzenlemelerinden okunmayı bekleyen var: adım hemen yinelenmeli (ilk tarama sayılmaz). */
+  duzenlemeKaldi: boolean
   hatalar: TaramaHatasi[]
   onbellekDegisti: boolean
   /** Çalışan oturum kayıtlarından biri süreç listesinde yok: liste eski olabilir, yenilenmeli. */
@@ -1314,7 +1316,8 @@ export async function tara(
 
   return {
     oturumlar: satirlar,
-    kalanIs: isler.length - yapilan + bekleyenDuzenleme,
+    kalanIs: isler.length - yapilan,
+    duzenlemeKaldi: bekleyenDuzenleme > 0,
     hatalar,
     onbellekDegisti: degisti,
     bilinmeyenPid,

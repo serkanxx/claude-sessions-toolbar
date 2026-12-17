@@ -403,7 +403,7 @@ test('açık oturumların düzenlemeleri artımlı okunur; aynı dosyayı deği�
   const ortam = { ...ORTAM, simdi: T0 + 30 * 60_000 }
   const onbellek = bosOnbellek()
   let sonuc = await tara(okuyucu, ortam, onbellek, 1000)
-  while (sonuc.kalanIs > 0) sonuc = await tara(okuyucu, ortam, onbellek, 1000)
+  while (sonuc.kalanIs > 0 || sonuc.duzenlemeKaldi) sonuc = await tara(okuyucu, ortam, onbellek, 1000)
   const bul = (anahtar: string) => sonuc.oturumlar.find(o => o.anahtar === anahtar)
   expect(bul('m:local_a')?.canli).toBe(true)
   expect([...(bul('m:local_a')?.duzenlenen ?? [])].sort()).toEqual(['/ev/.claude/hafiza.md', '/p/proje/src/a.ts', '/p/proje/src/b.ts'])

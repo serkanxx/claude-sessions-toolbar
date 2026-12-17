@@ -98,13 +98,15 @@ test('özet: gizlenenler sayılmaz; onay yalnız açık ve bekleyen; çakışma 
       satir('m:2', { durum: 'bekliyor', ayrintiKodu: 'onay-bekliyor', canli: true, durumZamani: SIMDI - 20 * DK, cakismalar: [{ dosya: '/p/a.ts', oturumlar: ['m:3'] }] }),
       satir('m:3', { durum: 'bekliyor', cakismalar: [{ dosya: '/P/A.ts', oturumlar: ['m:2'] }] }),
       satir('m:4', { durum: 'bekliyor' }),
+      satir('m:5', { durum: 'bekliyor', sonEtkinlik: SIMDI - 8 * 24 * 60 * DK }),
     ],
     {},
     {},
     { 'm:4': SIMDI },
     SIMDI,
   )
-  expect(ozetSay(satirlar)).toEqual({ calisan: 1, bekleyen: 2, onay: 1, takilan: 1, cakisma: 1 })
+  // m:5 bir haftadan eski: çubuktaki ⌛ sayılmaz
+  expect(ozetSay(satirlar, SIMDI)).toEqual({ calisan: 1, bekleyen: 2, onay: 1, takilan: 1, cakisma: 1 })
 })
 
 test('tarih grupları yerel takvim gününe göre (İstanbul)', () => {
