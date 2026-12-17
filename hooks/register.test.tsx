@@ -261,15 +261,19 @@ async function kur($: Engine, on: On, secenek: Secenekler = {}) {
   return ortam
 }
 
-/** Araç çubuğundaki düğmeye basıp paneli açar, taramayı bitirir ve paneli çizer. */
+/** Araç çubuğundaki düğmeye basıp paneli açar (masaüstünde düğme, terminalde yazı), taramayı bitirir ve paneli çizer. */
 async function paneliAc(
   $: Engine,
   saat: ReturnType<typeof mock.clock>,
   surface: 'terminal' | 'desktop' = 'desktop',
 ) {
   const bant = await $.ui.mount({ ...BANT, surface })
-  await bant.resize({ columns: 80, rows: 1 })
-  await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
+  if (surface === 'desktop') {
+    await bant.press({ key: 'cubuk-oturumlar' })
+  } else {
+    await bant.resize({ columns: 80, rows: 1 })
+    await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
+  }
   await saat.settle()
   const panel = await $.ui.mount({ ...PANEL, surface })
   return { bant, panel }
@@ -288,24 +292,57 @@ const YAN = {
 
 const MENU = { plugin: 'arac-cubugu', component: 'ContextMenu', props: {} } as const
 
-test('araç çubuğu tek satırlık yazı: "Oturumlar" paneli açar ve kapatır, ▾ en sağda', async ($, on) => {
+test('masaüstünde çubuk: çerçeveli "Oturumlar" düğmesi ve aç-kapa anahtarı paneli açar/kapatır; açıkken vurgulu', async ($, on) => {
   const ortam = await kur($, on)
-  for (const surface of ['terminal', 'desktop'] as const) {
-    const bant = await $.ui.mount({ ...BANT, surface })
-    expect(await bant.find({ type: 'Button' })).toBeUndefined()
-    const cizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
-    expect(cizim).toContain('Oturumlar')
-    expect(cizim.indexOf('▾')).toBeGreaterThan(cizim.indexOf('Oturumlar'))
-    await bant.resize({ columns: 80, rows: 1 })
-    await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
-    await ortam.saat.settle()
-    expect(ortam.acilan.at(-1)).toBe('oturumlar')
-    expect(ortam.basliklar.at(-1)).toBe('Oturumlar')
-    expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('claude')
-    await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
-    expect(ortam.kapanan.at(-1)).toBe('oturumlar')
-    await bant.unmount()
-  }
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  expect(await bant.find({ type: 'Client' })).toBeUndefined()
+  expect((await bant.find({ key: 'cubuk-anahtar' }))?.props.label).toBe('Panel kapalı')
+  const cizim = JSON.stringify(await bant.drawn())
+  expect(cizim).toContain('Oturumlar')
+  expect(cizim.indexOf('▾')).toBeGreaterThan(cizim.indexOf('Oturumlar'))
+  expect(cizim).toContain('"borderStyle":"round"')
+  await bant.press({ key: 'cubuk-oturumlar' })
+  await ortam.saat.settle()
+  expect(ortam.acilan.at(-1)).toBe('oturumlar')
+  expect(ortam.basliklar.at(-1)).toBe('Oturumlar')
+  expect((await bant.find({ key: 'cubuk-anahtar' }))?.props.label).toBe('Panel açık')
+  expect(JSON.stringify(await bant.drawn())).toContain('"borderColor":"claude"')
+  // Değiştiği an topuz kayarak çizilir; sonra durağan
+  expect(JSON.stringify((await bant.find({ key: 'cubuk-anahtar' }))?.children)).toContain('animate')
+  await ortam.saat.advance(1000)
+  await bant.redraw()
+  expect(JSON.stringify((await bant.find({ key: 'cubuk-anahtar' }))?.children)).not.toContain('animate')
+  // Anahtar kapatır ve yeniden açar
+  await bant.press({ key: 'cubuk-anahtar' })
+  expect(ortam.kapanan.at(-1)).toBe('oturumlar')
+  expect((await bant.find({ key: 'cubuk-anahtar' }))?.props.label).toBe('Panel kapalı')
+  await bant.press({ key: 'cubuk-anahtar' })
+  await ortam.saat.settle()
+  expect(ortam.acilan.length).toBe(2)
+  await bant.unmount()
+})
+
+test('terminalde çubuk tek satırlık yazı: basınca ters renk; yazı paneli açar/kapatır; anahtar duruma göre', async ($, on) => {
+  const ortam = await kur($, on)
+  const bant = await $.ui.mount({ ...BANT, surface: 'terminal' })
+  expect(await bant.find({ type: 'Button' })).toBeUndefined()
+  const cizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
+  expect(cizim).toContain('Oturumlar')
+  expect(cizim).toContain('(○  )')
+  expect(cizim.indexOf('▾')).toBeGreaterThan(cizim.indexOf('Oturumlar'))
+  await bant.resize({ columns: 80, rows: 1 })
+  await bant.pointer({ type: 'down', x: 2, y: 0, button: 'left' })
+  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('"inverse":true')
+  await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
+  await ortam.saat.settle()
+  expect(ortam.acilan.at(-1)).toBe('oturumlar')
+  const acikCizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
+  expect(acikCizim).toContain('claude')
+  expect(acikCizim).toContain('(  ●)')
+  expect(acikCizim).not.toContain('"inverse":true')
+  await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
+  expect(ortam.kapanan.at(-1)).toBe('oturumlar')
+  await bant.unmount()
 })
 
 test('▾ çubuğu tamamen kapatır; istem kutusunun sağında yalnız ▴ kalır, ona basınca çubuk geri gelir', async ($, on) => {
@@ -313,13 +350,12 @@ test('▾ çubuğu tamamen kapatır; istem kutusunun sağında yalnız ▴ kalı
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
   const yan = await $.ui.mount({ ...YAN, surface: 'desktop' })
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
-  await bant.resize({ columns: 80, rows: 1 })
-  await bant.pointer({ type: 'up', x: 79, y: 0, button: 'left' })
-  expect(await bant.find({ type: 'Client' })).toBeUndefined()
+  await bant.press({ key: 'cubuk-ok' })
+  expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeUndefined()
   expect(JSON.stringify(await yan.drawn({ in: 'cubuk-ac' }))).toContain('▴')
   await yan.pointer({ type: 'up', x: 0, y: 0, button: 'left' })
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
-  expect(await bant.find({ type: 'Client' })).toBeDefined()
+  expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeDefined()
   expect(ortam.acilan).toEqual([])
   await yan.unmount()
   await bant.unmount()
@@ -330,34 +366,35 @@ test('çubuk kapalıyken sağ tık menüsünde yedek "Oturumlar çubuğunu göst
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
   const menu = await $.ui.mount({ ...MENU, surface: 'desktop' })
   expect(await menu.find({ key: 'cubuk-goster' })).toBeUndefined()
-  await bant.resize({ columns: 80, rows: 1 })
-  await bant.pointer({ type: 'up', x: 79, y: 0, button: 'left' })
+  await bant.press({ key: 'cubuk-ok' })
   expect((await menu.find({ key: 'cubuk-goster' }))?.props.label).toBe('Oturumlar çubuğunu göster')
   await menu.press({ key: 'cubuk-goster' })
-  expect(await bant.find({ type: 'Client' })).toBeDefined()
+  expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeDefined()
   await menu.unmount()
   await bant.unmount()
 })
 
-test('çubukta sayaç: çalışan ve tamamlanmayan; yazı ile sayaç birlikte tıklanır', async ($, on) => {
+test('çubukta sayaç: çalışan ve tamamlanmayan; terminalde yazı, sayaç ve anahtar birlikte tıklanır', async ($, on) => {
   const ortam = await kur($, on)
   await ortam.saat.settle()
-  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
-  const cizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
+  const masaustu = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  expect((await masaustu.find({ key: 'cubuk-oturumlar' }))?.props.label).toBe('Oturumlar ↻1 ⌛1')
+  const cizim = JSON.stringify(await masaustu.drawn())
   expect(cizim).toContain('↻1')
   expect(cizim).toContain('⌛1')
   expect(cizim).not.toContain('⚠')
+  await masaustu.unmount()
+  const bant = await $.ui.mount({ ...BANT, surface: 'terminal' })
   await bant.resize({ columns: 80, rows: 1 })
-  // "Oturumlar  ↻1  ⌛1" = 18 sütun (⌛ iki sütun): 20. sütun hâlâ tıklama alanında, 30. değil
+  // "Oturumlar  ↻1  ⌛1  (○  )" = 25 sütun (⌛ iki sütun) + 3: 27. sütun tıklama alanında, 30. değil
   await bant.pointer({ type: 'up', x: 30, y: 0, button: 'left' })
   await ortam.saat.settle()
   expect(ortam.acilan).toEqual([])
-  await bant.pointer({ type: 'up', x: 20, y: 0, button: 'left' })
+  await bant.pointer({ type: 'up', x: 27, y: 0, button: 'left' })
   await ortam.saat.settle()
   expect(ortam.acilan.at(-1)).toBe('oturumlar')
   await bant.unmount()
 })
-
 test('satırın tamamı oturumu açan tek kart; başlık büyük, alt bilgi küçük yazı', async ($, on) => {
   const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
@@ -654,7 +691,7 @@ test('10 dakikadan uzun onay bekleyen oturum takıldı: kırmızı işaret, çub
   const { bant, panel } = await paneliAc($, ortam.saat)
   expect((await panel.find({ key: `durum-t:${CLI_T}` }))?.props.label).toBe('Takıldı · Tamamlanmadı')
   expect((await panel.find({ type: 'Text', text: /⚠ Takıldı · 15 dk/ }))?.props.color).toBe('error')
-  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('⚠1')
+  expect(JSON.stringify(await bant.drawn())).toContain('⚠1')
   expect(ortam.durumSatirlari.at(-1)).toBe('Oturumlar: 1 çalışıyor · 1 onay bekliyor · 1 takıldı')
   await panel.unmount()
   await bant.unmount()
@@ -689,8 +726,8 @@ test('aynı commit\'lenmemiş dosyayı değiştiren açık oturumlar çakışma 
 test('Claude İngilizceyse sabit yazılar İngilizce; oturum adları ve uygulamanın özetleri çevrilmez', async ($, on) => {
   const ortam = await kur($, on, { masaustu: { locale: 'en-US' } })
   const { bant, panel } = await paneliAc($, ortam.saat)
-  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sessions')
-  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).not.toContain('Oturumlar')
+  expect(JSON.stringify(await bant.drawn())).toContain('Sessions')
+  expect(JSON.stringify(await bant.drawn())).not.toContain('Oturumlar')
   expect(ortam.basliklar.at(-1)).toBe('Sessions')
   expect(ortam.komutlar[0]?.description).toBe('Opens or closes the Sessions panel')
   const durumlar = (await panel.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('durum-')).map(b => b.props.label)
@@ -730,7 +767,7 @@ test('uygulamanın dili değişince yazılar "Yenile"de yeni dile geçer, açık
   expect((await panel.find({ key: `durum-m:${L_BITTI}` }))?.props.label).toBe('Abgeschlossen')
   expect(await panel.find({ type: 'Text', text: /Läuft gerade/ })).toBeDefined()
   expect(ortam.basliklar.at(-1)).toBe('Sitzungen')
-  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sitzungen')
+  expect(JSON.stringify(await bant.drawn())).toContain('Sitzungen')
   await panel.unmount()
   await bant.unmount()
 })
@@ -738,7 +775,7 @@ test('uygulamanın dili değişince yazılar "Yenile"de yeni dile geçer, açık
 /** Çubuğu çizip yazısını döndürür. */
 async function cubukYazisi($: Engine): Promise<string> {
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
-  const cizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
+  const cizim = JSON.stringify(await bant.drawn())
   await bant.unmount()
   return cizim
 }
@@ -790,14 +827,27 @@ test('Claude Desktop, Claude Code ayarı ve LANG yoksa sistem dillerinden sözl�
   expect(await cubukYazisi($)).toContain('Sessions')
 })
 
-test('yazının tıklanınca sayıldığı genişlik dile göre: geniş harfli Japonca yazıda daha uzun', async ($, on) => {
+test('terminalde tıklama alanı dile göre: geniş harfli Japonca yazıda bir sütun daha uzun', async ($, on) => {
   const ortam = await kur($, on, { masaustu: { locale: 'ja-JP' } })
-  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  await ortam.saat.settle()
+  const bant = await $.ui.mount({ ...BANT, surface: 'terminal' })
   await bant.resize({ columns: 80, rows: 1 })
-  // "セッション": 5 geniş harf = 10 sütun (+3): 12. sütun hâlâ yazının parçası
-  await bant.pointer({ type: 'up', x: 12, y: 0, button: 'left' })
+  // "セッション  ↻1  ⌛1  (○  )": 10 + 4 + 5 + 7 = 26 sütun (+3): 28. sütun hâlâ tıklama alanında
+  // (Türkçe "Oturumlar" 9 sütun: orada 28. sütun dışarıda kalır)
+  await bant.pointer({ type: 'up', x: 28, y: 0, button: 'left' })
   await ortam.saat.settle()
   expect(ortam.acilan.at(-1)).toBe('oturumlar')
   expect(ortam.basliklar.at(-1)).toBe('セッション')
+  await bant.unmount()
+})
+
+test('terminalde Türkçe yazı alanının dışına basmak paneli açmaz', async ($, on) => {
+  const ortam = await kur($, on)
+  await ortam.saat.settle()
+  const bant = await $.ui.mount({ ...BANT, surface: 'terminal' })
+  await bant.resize({ columns: 80, rows: 1 })
+  await bant.pointer({ type: 'up', x: 28, y: 0, button: 'left' })
+  await ortam.saat.settle()
+  expect(ortam.acilan).toEqual([])
   await bant.unmount()
 })

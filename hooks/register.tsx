@@ -164,6 +164,51 @@ const TAKILDI_SVG =
   '<circle cx="8" cy="11.6" r="1.1" fill="#ffffff"/>' +
   '</svg>'
 
+/** Claude'un vurgu rengi (tema anahtarı `claude` ile aynı ton): SVG'nin içinde tema anahtarı kullanılamaz. */
+const VURGU = '#D77757'
+/** Çubuktaki düğmenin zeminleri: yarı saydam, açık ve koyu temada okunur. */
+const DUGME_UZERINDE = 'rgba(127,127,127,0.16)'
+const DUGME_ACIK = 'rgba(215,119,87,0.14)'
+const DUGME_CERCEVE = 'rgba(127,127,127,0.38)'
+
+/** Liste simgesi (üç çizgi): çubuktaki "Oturumlar" düğmesinin başında. */
+function listeSvg(renk: string): string {
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="14" height="14">' +
+    `<g stroke="${renk}" stroke-width="1.6" stroke-linecap="round">` +
+    '<path d="M4.5 3.5h7M4.5 7h7M4.5 10.5h7"/></g>' +
+    `<g fill="${renk}"><circle cx="2" cy="3.5" r="1"/><circle cx="2" cy="7" r="1"/><circle cx="2" cy="10.5" r="1"/></g>` +
+    '</svg>'
+  )
+}
+
+/**
+ * Aç-kapa anahtarı: yuvarlak iz ve beyaz topuz; açıkken iz vurgu renginde, topuz sağda. `kayarak`: topuz
+ * öbür uçtan kayarak gelir (yalnız değiştiği an; sonraki çizimlerde durağan).
+ */
+function anahtarSvg(acikMi: boolean, kayarak: boolean): string {
+  const bas = acikMi ? 8 : 22
+  const son = acikMi ? 22 : 8
+  const kayma = kayarak
+    ? `<animate attributeName="cx" from="${bas}" to="${son}" dur="0.18s" calcMode="spline" keySplines="0.3 0 0.2 1" keyTimes="0;1" fill="freeze"/>`
+    : ''
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 16" width="30" height="16">' +
+    `<rect x="0.5" y="0.5" width="29" height="15" rx="7.5" fill="${acikMi ? VURGU : '#8a8a8a'}" fill-opacity="${acikMi ? 1 : 0.45}"/>` +
+    `<circle cx="${son}" cy="8.6" r="6" fill="#000000" fill-opacity="0.18">${kayma}</circle>` +
+    `<circle cx="${son}" cy="8" r="6" fill="#ffffff">${kayma}</circle>` +
+    '</svg>'
+  )
+}
+
+/** Terminalde anahtarın yazıyla çizimi (Client'takiyle aynı genişlik; tıklama alanı hesabı için). */
+const TERMINAL_ANAHTARI = '  (○  )'
+
+/** Anahtarın son değiştiği an: topuz yalnız o an kayarak çizilir. */
+let sonAnahtarZamani = 0
+/** Kayma çizimi bu süre içinde gösterilir. */
+const KAYMA_MS = 700
+
 const DURUM_SVG: Record<OturumDurumu, string> = {
   calisiyor: DONEN_SVG,
   bekliyor: KUM_SAATI_SVG,
@@ -830,6 +875,7 @@ async function kaliciDegerleriYukle($: EngineInterface): Promise<void> {
 
 /** Panel kapandı (düğmeyle ya da panelin kendi kapatma işaretiyle): önbellek kaydedilir; tarama seyrekleşir. */
 async function panelKapandi($: EngineInterface): Promise<void> {
+  sonAnahtarZamani = await $.clock.now()
   await update($, acik, () => false)
   await update($, duzenlenenHesap, () => '')
   await update($, duzenlenenNot, () => '')
@@ -851,6 +897,7 @@ async function paneliAcKapa($: EngineInterface): Promise<void> {
       $.ui.toast(m.bildirim.panelAcilamadi(String(sonuc.reason)))
       return
     }
+    sonAnahtarZamani = await $.clock.now()
     await update($, acik, () => true)
     await kaliciDegerleriYukle($)
     taramayiBaslat($)
@@ -1148,21 +1195,24 @@ export const register: Register = on => {
     return sonuc
   }).catch(($, e, next) => next(e))
 
-  // Araç çubuğu: istem kutusunun üstündeki satır. Solda "Oturumlar" ve sayaç (yandaki paneli açar/kapatır),
-  // en sağda ▾ (çubuğu tamamen kapatır). Masaüstünde ve terminalde tek satırlık bir Client çizer: düğmelerin
-  // iç boşluğu olmadığından çubuk olabildiğince alçak kalır; dış çerçeve ve boşlukları uygulamanındır.
+  // Araç çubuğu: istem kutusunun üstündeki satır. Solda "Oturumlar" düğmesi ve sayaç, yanında panelin aç-kapa
+  // anahtarı (ikisi de yandaki paneli açar/kapatır), en sağda ▾ (çubuğu tamamen kapatır).
+  // - Masaüstü: yuvarlak çerçeveli düğme (üzerine gelince vurgulanır, panel açıkken turuncu çerçeve ve hafif
+  //   dolgu) ve SVG anahtar (değişince topuz kayar). Dikey iç boşluk yok: çubuk alçak kalır.
+  // - Terminal: tek satırlık Client (basınca ters renk, üzerine gelince altı çizili; yazıyla çizilmiş anahtar).
   // Kapalıyken bant hiç çizilmez: yalnız istem kutusunun sağındaki ▴ (BesidePrompt) kalır.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || (await read($, kucuk))) return next(e)
     const acikMi = await read($, acik)
     const m = await metinleriAl($)
-    const ozet = await ozetiHesapla($, await $.clock.now())
+    const simdi = await $.clock.now()
+    const ozet = await ozetiHesapla($, simdi)
     const sayac = sayacParcalari(ozet)
-    if (e.surface === 'desktop' || e.surface === 'terminal') {
+    if (e.surface === 'terminal') {
       const { Box, Client } = $.ui.resolve(e)
-      // Yazının ve sayacın tıklanınca sayıldığı genişlik; Client her parçanın önüne iki boşluk koyar
+      // Yazının, sayacın ve anahtarın tıklanınca sayıldığı genişlik; Client her parçanın önüne iki boşluk koyar
       // (geniş Doğu Asya harfleri ve emoji 2 sütun).
-      const yaziGenisligi = ekranGenisligi(m.oturumlar + sayac.map(p => `  ${p}`).join('')) + 3
+      const yaziGenisligi = ekranGenisligi(m.oturumlar + sayac.map(p => `  ${p}`).join('') + TERMINAL_ANAHTARI) + 3
       return (
         <Box flexDirection="row">
           <Client
@@ -1180,20 +1230,45 @@ export const register: Register = on => {
         </Box>
       )
     }
-    // Client çizmeyen yüzeyler (VS Code, telefon): düğmelerle.
-    const { Box, Text, Button } = $.ui.resolve(e)
-    const sayacYazisi = sayac.join(' ')
+    const { Box, Text, Button, Svg } = $.ui.resolve(e)
+    const durum = m.panelDurumu[acikMi ? 'acik' : 'kapali']
     return (
-      <Box flexDirection="row" alignItems="center">
-        <Button key="oturumlar" plain label={sayacYazisi ? `${m.oturumlar} ${sayacYazisi}` : m.oturumlar} onPress={() => paneliAcKapa($)}>
-          <Text size="caption" weight="semibold" color={acikMi ? 'claude' : undefined}>
-            {m.oturumlar}
-          </Text>
-          {sayacYazisi !== '' && (
-            <Text size="caption" dimColor>
-              {` ${sayacYazisi}`}
+      <Box flexDirection="row" alignItems="center" gap="sm">
+        <Button key="cubuk-oturumlar" plain label={[m.oturumlar, ...sayac].join(' ')} onPress={() => paneliAcKapa($)}>
+          <Box
+            key="cubuk-oturumlar-kutu"
+            flexDirection="row"
+            alignItems="center"
+            gap="xs"
+            paddingX="sm"
+            borderStyle="round"
+            borderColor={acikMi ? 'claude' : DUGME_CERCEVE}
+            backgroundColor={acikMi ? DUGME_ACIK : undefined}
+            hover={{ borderColor: 'claude', backgroundColor: acikMi ? DUGME_ACIK : DUGME_UZERINDE }}
+          >
+            <Svg source={listeSvg(acikMi ? VURGU : '#9a9a9a')} alt="≡" width={14} height={14} />
+            <Text size="footnote" weight="semibold" color={acikMi ? 'claude' : undefined}>
+              {m.oturumlar}
             </Text>
-          )}
+            {ozet.calisan > 0 && (
+              <Text size="caption" weight="semibold" color="suggestion">
+                {`↻${ozet.calisan}`}
+              </Text>
+            )}
+            {ozet.bekleyen > 0 && (
+              <Text size="caption" weight="semibold" color="warning">
+                {`⌛${ozet.bekleyen}`}
+              </Text>
+            )}
+            {ozet.takilan > 0 && (
+              <Text size="caption" weight="bold" color="error">
+                {`⚠${ozet.takilan}`}
+              </Text>
+            )}
+          </Box>
+        </Button>
+        <Button key="cubuk-anahtar" plain label={durum} onPress={() => paneliAcKapa($)}>
+          <Svg source={anahtarSvg(acikMi, simdi - sonAnahtarZamani < KAYMA_MS)} alt={durum} width={30} height={16} />
         </Button>
         <Box flexGrow={1} />
         <Button key="cubuk-ok" plain label={m.cubuguKapat} onPress={() => cubuguKapatAc($, true)}>

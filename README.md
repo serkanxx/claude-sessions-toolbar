@@ -43,8 +43,12 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 
 ## Kullanım
 
-- **Oturumlar** ve yanındaki **sayaç** (↻ çalışan, ⌛ son 7 günde etkinliği olan tamamlanmayan, ⚠ takılan):
-  yandaki paneli açar / kapatır. `/oturumlar` komutu da aynısını yapar. Paneldeki süzgeç tüm sayıyı gösterir.
+- **Oturumlar** düğmesi ve içindeki **sayaç** (↻ çalışan, ⌛ son 7 günde etkinliği olan tamamlanmayan,
+  ⚠ takılan): yandaki paneli açar / kapatır. Masaüstünde yuvarlak çerçeveli bir düğmedir; üzerine gelince
+  vurgulanır, panel açıkken turuncu çerçeve ve hafif dolgu alır. Yanındaki **aç-kapa anahtarı** panelin
+  durumunu gösterir ve değiştirir (topuz kayarak yer değiştirir). Terminalde aynı satır yazıyla çizilir;
+  basınca yazı ters renk olur. `/oturumlar` komutu da paneli açar / kapatır. Paneldeki süzgeç tüm sayıyı
+  gösterir.
 - **Sağdaki ▾**: çubuğu tamamen kapatır; istem kutusunun sağında yalnız **▴** kalır, ona tıklayınca çubuk
   geri gelir. Ok görünmezse (dar pencere) sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir.
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
