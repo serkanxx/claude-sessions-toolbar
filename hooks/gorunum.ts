@@ -152,7 +152,11 @@ export type GorunumGirdisi = {
   filtre: OturumFiltresi
   grupModu: GrupModu
   kapaliGruplar: readonly string[]
-  gizlenenleriGoster: boolean
+  /**
+   * "Tamamlananları gizle" anahtarı: açıkken tamamlananlar (sabitlenmişler hariç) ve elle gizlenenler listede
+   * yok; kapalıyken hepsi var, elle gizlenenler soluk (↺ ile geri alınır).
+   */
+  tamamlananGizle: boolean
   /** En çok kaç satır gösterilir ("Daha fazla göster" ile artar). */
   adet: number
   simdi: number
@@ -169,7 +173,7 @@ export type Gorunum = {
   gruplar: Grup[]
   /** Süzgeç düğmelerindeki sayılar: aramadan sonra, süzgeçten önce. */
   sayilar: Sayilar
-  /** Gizlenmiş (ve yeni etkinliği olmayan) satır sayısı. */
+  /** Anahtarın listeden çıkardığı satır sayısı (anahtar kapalıyken 0). */
   gizliSayisi: number
   /** Gösterilen satır sayısı. */
   gosterilen: number
@@ -211,9 +215,14 @@ function grupla(g: GorunumGirdisi, satirlar: readonly GorunumSatiri[]): { anahta
   return sira.map(anahtar => ({ anahtar, satirlar: kovalar.get(anahtar) ?? [] }))
 }
 
+/** Anahtar açıkken listeden çıkan satır: elle gizlenen ya da sabitlenmemiş tamamlanan. */
+export function anahtarlaGizlenir(s: GorunumSatiri): boolean {
+  return s.gizli || (s.etkin === 'tamamlandi' && s.sabit === 0)
+}
+
 export function gorunumuKur(g: GorunumGirdisi): Gorunum {
-  const gizliSayisi = g.satirlar.filter(s => s.gizli).length
-  const gorunur = g.gizlenenleriGoster ? g.satirlar : g.satirlar.filter(s => !s.gizli)
+  const gorunur = g.tamamlananGizle ? g.satirlar.filter(s => !anahtarlaGizlenir(s)) : g.satirlar
+  const gizliSayisi = g.satirlar.length - gorunur.length
   const aramali = gorunur.filter(s => aramayaUyar(g.sorgu, g.aramaMetni(s)))
   const sayilar = say(aramali)
   const suzulmus = sirala(g.filtre === 'tumu' ? aramali : aramali.filter(s => s.etkin === g.filtre))

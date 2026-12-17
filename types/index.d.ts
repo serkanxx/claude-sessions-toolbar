@@ -163,7 +163,7 @@ declare module 'claude-code' {
       /** Satır anahtarı → gizlendiği andaki son etkinlik; sonra yeni etkinlik olursa satır geri gelir. $.store'da da. */
       gizlenenler: Record<string, number>
       /** Gizlenenler listede (soluk) gösterilsin mi. */
-      gizlenenleriGoster: boolean
+      tamamlananGizle: boolean
       /** Not düzenlenen satırın anahtarı; düzenleme yoksa boş. */
       duzenlenenNot: string
       /** Gruplama; $.store'da da tutulur. */

@@ -77,7 +77,7 @@ import {
 import type { Metinler } from './metinler'
 
 /** Eklentinin sürümü (plugin.json'dakiyle aynı): panelin altında görünür, hangi kopyanın çalıştığı belli olsun. */
-const SURUM = '0.4.1'
+const SURUM = '0.4.2'
 const PANEL = 'oturumlar'
 const KOMUT = 'oturumlar'
 /** Bir seferde gösterilen satır. */
@@ -96,6 +96,7 @@ const ONBELLEK_ANAHTARI = 'oturum-onbellegi'
 const ISARET_ANAHTARI = 'durum-isaretleri'
 const AD_ANAHTARI = 'hesap-adlari'
 const KUCUK_ANAHTARI = 'cubuk-kucuk'
+const TAMAMLANAN_ANAHTARI = 'tamamlananlari-gizle'
 const NOT_ANAHTARI = 'oturum-notlari'
 const GIZLI_ANAHTARI = 'gizlenenler'
 const GRUP_ANAHTARI = 'grup-modu'
@@ -129,7 +130,8 @@ const kucuk = atom({ plugin: 'arac-cubugu', key: 'kucuk' } as const, false)
 const dil = atom({ plugin: 'arac-cubugu', key: 'dil' } as const, 'en' as Dil)
 const notlar = atom({ plugin: 'arac-cubugu', key: 'notlar' } as const, {} as Record<string, OturumNotu>)
 const gizlenenler = atom({ plugin: 'arac-cubugu', key: 'gizlenenler' } as const, {} as Record<string, number>)
-const gizlenenleriGoster = atom({ plugin: 'arac-cubugu', key: 'gizlenenleriGoster' } as const, false)
+/** "Tamamlananları gizle" anahtarı (kalıcı): açıkken tamamlananlar ve elle gizlenenler listede yok. */
+const tamamlananGizle = atom({ plugin: 'arac-cubugu', key: 'tamamlananGizle' } as const, false)
 const duzenlenenNot = atom({ plugin: 'arac-cubugu', key: 'duzenlenenNot' } as const, '')
 const grupModu = atom({ plugin: 'arac-cubugu', key: 'grupModu' } as const, 'tarih' as GrupModu)
 const kapaliGruplar = atom({ plugin: 'arac-cubugu', key: 'kapaliGruplar' } as const, [] as string[])
@@ -168,10 +170,11 @@ const TAKILDI_SVG =
 
 /** Claude'un vurgu rengi (tema anahtarı `claude` ile aynı ton): SVG'nin içinde tema anahtarı kullanılamaz. */
 const VURGU = '#D77757'
-/** Çubuktaki düğmenin zeminleri: yarı saydam, açık ve koyu temada okunur. */
-const DUGME_UZERINDE = 'rgba(127,127,127,0.16)'
-const DUGME_ACIK = 'rgba(215,119,87,0.14)'
-const DUGME_CERCEVE = 'rgba(127,127,127,0.38)'
+/** Düğme ve çip zeminleri: yarı saydam, açık ve koyu temada okunur (çerçevesiz: çerçeve yükseklik ekliyor). */
+const DUGME_ZEMIN = 'rgba(127,127,127,0.13)'
+const DUGME_UZERINDE = 'rgba(127,127,127,0.24)'
+const DUGME_ACIK = 'rgba(215,119,87,0.16)'
+const DUGME_ACIK_UZERINDE = 'rgba(215,119,87,0.28)'
 
 /** Liste simgesi (üç çizgi): çubuktaki "Oturumlar" düğmesinin başında. */
 function listeSvg(renk: string): string {
@@ -852,6 +855,8 @@ async function kaliciDegerleriYukle($: EngineInterface): Promise<void> {
     if (nesneMi(adlar)) await update($, hesapAdlari, () => adlar as Record<string, string>)
     const kucukMu = await $.store.get(KUCUK_ANAHTARI)
     if (typeof kucukMu === 'boolean') await update($, kucuk, () => kucukMu)
+    const tamamlanan = await $.store.get(TAMAMLANAN_ANAHTARI)
+    if (typeof tamamlanan === 'boolean') await update($, tamamlananGizle, () => tamamlanan)
     const not = await $.store.get(NOT_ANAHTARI)
     if (nesneMi(not)) await update($, notlar, () => not as Record<string, OturumNotu>)
     const gizli = await $.store.get(GIZLI_ANAHTARI)
@@ -906,7 +911,8 @@ async function aramaYaz($: EngineInterface, deger: string): Promise<void> {
 }
 
 /**
- * Sağdaki ok: araç çubuğunu tamamen kapatır (bant hiç çizilmez; istem kutusunun sağında yalnız ▴ kalır) ya da
+ * Sağdaki ok: araç çubuğunu tamamen kapatır (bant hiç çizilmez; yalnız renkli ▴ kalır: masaüstünde istem kutusunun
+ * altındaki satırda, terminalde istem kutusunun sağında) ya da
  * yeniden açar. Panel durumuna dokunmaz.
  */
 async function cubuguKapatAc($: EngineInterface, kapali: boolean): Promise<void> {
@@ -1036,16 +1042,18 @@ async function gizlemeyiDegistir($: EngineInterface, satirlar: readonly OturumSa
       {},
     )
     await update($, gizlenenler, () => yeni)
-    const simdi = await $.clock.now()
-    // Gizlenen kalmadıysa "gizlenenleri göster" de kapanır: sonra gizlenenler soluk görünmesin.
-    if (!gizle) {
-      const kalan = satirlariHazirla((await read($, liste)).oturumlar, {}, {}, yeni, simdi).some(s => s.gizli)
-      if (!kalan) await update($, gizlenenleriGoster, () => false)
-    }
-    await durumSatiriniGuncelle($, simdi)
+    await durumSatiriniGuncelle($, await $.clock.now())
   } catch (hata) {
     $.ui.toast((await metinleriAl($)).bildirim.durumHatasi(hataMetni(hata)))
   }
+}
+
+/** "Tamamlananları gizle" anahtarını çevirir (kalıcı). */
+async function tamamlananGizlemeyiDegistir($: EngineInterface): Promise<void> {
+  const yeni = !(await read($, tamamlananGizle))
+  await update($, tamamlananGizle, () => yeni)
+  await update($, gosterilen, () => SAYFA)
+  await $.store.set(TAMAMLANAN_ANAHTARI, yeni).catch(() => undefined)
 }
 
 async function grupModunuSec($: EngineInterface, mod: GrupModu): Promise<void> {
@@ -1172,8 +1180,9 @@ export const register: Register = on => {
     return sonuc
   })
 
-  // `/oturumlar`: paneli açar ya da kapatır.
+  // `/oturumlar`: paneli açar ya da kapatır; çubuk kapalıysa onu da geri getirir (▴ görünmezse yedek yol).
   on('command.run', { command: KOMUT }, async $ => {
+    if (await read($, kucuk)) await cubuguKapatAc($, false)
     await paneliAcKapa($)
     const m = await metinleriAl($)
     return { text: (await read($, acik)) ? m.komutAcildi : m.komutKapandi, isTextDisplayOnly: true }
@@ -1187,31 +1196,16 @@ export const register: Register = on => {
     return sonuc
   }).catch(($, e, next) => next(e))
 
-  // Araç çubuğu: istem kutusunun üstündeki satır. Solda "Oturumlar" düğmesi ve sayaç, yanında panelin aç-kapa
-  // anahtarı (ikisi de yandaki paneli açar/kapatır), en sağda ▾ (çubuğu tamamen kapatır).
-  // - Masaüstü: yuvarlak çerçeveli düğme (üzerine gelince vurgulanır, panel açıkken turuncu çerçeve ve hafif
-  //   dolgu) ve SVG anahtar (değişince topuz kayar). Dikey iç boşluk yok: çubuk alçak kalır.
+  // Araç çubuğu: istem kutusunun üstündeki satır. Solda "Oturumlar" düğmesi (sayaç ve panelin aç-kapa anahtarı
+  // içinde; paneli açar/kapatır), en sağda ▾ (çubuğu kapatır).
+  // - Masaüstü: tek, alçak hap düğme (çerçevesiz dolgu; üzerine gelince koyulaşır, panel açıkken vurgu tonunda).
+  //   Anahtar ayrı düğme DEĞİL, düğmenin içinde: tek başına düğmedeki Svg üzerine gelince yerinden oynuyordu.
   // - Terminal: tek satırlık Client (basınca ters renk, üzerine gelince altı çizili; yazıyla çizilmiş anahtar).
-  // Kapalıyken terminalde bant hiç çizilmez: yalnız istem kutusunun sağındaki ▴ (BesidePrompt) kalır. Masaüstünde
-  // bandın sağ ucunda yalnız küçük bir ▴ düğmesi kalır: orada BesidePrompt düğme almaz, Client'ın modül çerçevesi
-  // de masaüstünde her zaman yüklenmiyor ("its module frame did not answer"), bu yüzden masaüstünde Client yok.
+  // Kapalıyken bant hiç çizilmez. ▴: terminalde istem kutusunun sağında (BesidePrompt Client), masaüstünde istem
+  // kutusunun altındaki satırda (SessionMode; BesidePrompt masaüstünde düğme almaz, Client'ın modül çerçevesi de
+  // masaüstünde her zaman yüklenmiyor: "its module frame did not answer").
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey) return next(e)
-    if (await read($, kucuk)) {
-      if (e.surface === 'terminal') return next(e)
-      const { Box, Text, Button } = $.ui.resolve(e)
-      const m = await metinleriAl($)
-      return (
-        <Box flexDirection="row">
-          <Box flexGrow={1} />
-          <Button key="cubuk-ac" plain label={m.cubuguGoster} onPress={() => cubuguKapatAc($, false)}>
-            <Text size="caption" dimColor>
-              ▴
-            </Text>
-          </Button>
-        </Box>
-      )
-    }
+    if (e.props.hasSurvey || (await read($, kucuk))) return next(e)
     const acikMi = await read($, acik)
     const m = await metinleriAl($)
     const simdi = await $.clock.now()
@@ -1242,7 +1236,7 @@ export const register: Register = on => {
     const { Box, Text, Button, Svg } = $.ui.resolve(e)
     const durum = m.panelDurumu[acikMi ? 'acik' : 'kapali']
     return (
-      <Box flexDirection="row" alignItems="center" gap="sm">
+      <Box flexDirection="row" alignItems="center">
         <Button key="cubuk-oturumlar" plain label={[m.oturumlar, ...sayac].join(' ')} onPress={() => paneliAcKapa($)}>
           <Box
             key="cubuk-oturumlar-kutu"
@@ -1250,13 +1244,12 @@ export const register: Register = on => {
             alignItems="center"
             gap="xs"
             paddingX="sm"
-            borderStyle="round"
-            borderColor={acikMi ? 'claude' : DUGME_CERCEVE}
-            backgroundColor={acikMi ? DUGME_ACIK : undefined}
-            hover={{ borderColor: 'claude', backgroundColor: acikMi ? DUGME_ACIK : DUGME_UZERINDE }}
+            paddingY={0}
+            backgroundColor={acikMi ? DUGME_ACIK : DUGME_ZEMIN}
+            hover={{ backgroundColor: acikMi ? DUGME_ACIK_UZERINDE : DUGME_UZERINDE }}
           >
-            <Svg source={listeSvg(acikMi ? VURGU : '#9a9a9a')} alt="≡" width={14} height={14} />
-            <Text size="footnote" weight="semibold" color={acikMi ? 'claude' : undefined}>
+            <Svg source={listeSvg(acikMi ? VURGU : '#9a9a9a')} alt="≡" width={12} height={12} />
+            <Text size="caption" weight="semibold" color={acikMi ? 'claude' : undefined}>
               {m.oturumlar}
             </Text>
             {ozet.calisan > 0 && (
@@ -1274,16 +1267,41 @@ export const register: Register = on => {
                 {`⚠${ozet.takilan}`}
               </Text>
             )}
+            <Svg source={anahtarSvg(acikMi, simdi - sonAnahtarZamani < KAYMA_MS)} alt={durum} width={22} height={12} />
           </Box>
-        </Button>
-        <Button key="cubuk-anahtar" plain label={durum} onPress={() => paneliAcKapa($)}>
-          <Svg source={anahtarSvg(acikMi, simdi - sonAnahtarZamani < KAYMA_MS)} alt={durum} width={30} height={16} />
         </Button>
         <Box flexGrow={1} />
         <Button key="cubuk-ok" plain label={m.cubuguKapat} onPress={() => cubuguKapatAc($, true)}>
           <Text size="caption" dimColor>
             ▾
           </Text>
+        </Button>
+      </Box>
+    )
+  })
+
+  // Masaüstünde çubuk kapalıyken: istem kutusunun altındaki satırın sağında (uygulamanın mod etiketlerinin
+  // yanında) yalnız renkli ▴; basınca çubuk geri gelir. Bant hiç çizilmez.
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+    if (e.surface !== 'desktop' || !(await read($, kucuk))) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const m = await metinleriAl($)
+    const uygulamanin = await next(e)
+    return (
+      <Box flexDirection="row" alignItems="center" gap="sm">
+        {uygulamanin}
+        <Button key="cubuk-ac" plain label={m.cubuguGoster} onPress={() => cubuguKapatAc($, false)}>
+          <Box
+            key="cubuk-ac-kutu"
+            paddingX="xs"
+            paddingY={0}
+            backgroundColor={DUGME_ACIK}
+            hover={{ backgroundColor: DUGME_ACIK_UZERINDE }}
+          >
+            <Text size="caption" weight="bold" color="claude">
+              ▴
+            </Text>
+          </Box>
         </Button>
       </Box>
     )
@@ -1332,7 +1350,7 @@ export const register: Register = on => {
     const notDuzenlenen = await read($, duzenlenenNot)
     const mod = await read($, grupModu)
     const kapalilar = await read($, kapaliGruplar)
-    const gizliGoster = await read($, gizlenenleriGoster)
+    const tamamlananGizli = await read($, tamamlananGizle)
     const bildirim = await read($, bildirimModu)
     const m = await metinleriAl($)
     const simdi = await $.clock.now()
@@ -1390,7 +1408,7 @@ export const register: Register = on => {
       filtre: secili,
       grupModu: mod,
       kapaliGruplar: kapalilar,
-      gizlenenleriGoster: gizliGoster,
+      tamamlananGizle: tamamlananGizli,
       adet,
       simdi,
       ofsetDk: new Date(simdi).getTimezoneOffset(),
@@ -1401,7 +1419,7 @@ export const register: Register = on => {
     const projeAdi = sonParca(veri.proje)
     const altBilgi = veri.kalanIs > 0 ? m.taraniyor(veri.kalanIs) : ''
 
-    /** Premium süzgeç ve gruplama çipleri: masaüstünde yuvarlak çerçeveli, seçili olan dolgulu. */
+    /** Süzgeç ve gruplama çipleri: masaüstünde çerçevesiz küçük dolgu (çerçeve yükseklik ekliyor), seçili olan vurgu renginde. */
     const cip = (anahtar: string, etiket: string, seciliMi: boolean, sayi: number | undefined, onPress: () => unknown) => {
       const ad = sayi === undefined ? etiket : `${etiket} ${sayi}`
       if (!masaustu) {
@@ -1418,19 +1436,40 @@ export const register: Register = on => {
             flexDirection="row"
             gap="xs"
             paddingX="sm"
-            borderStyle="round"
-            borderColor={seciliMi ? 'claude' : 'subtle'}
-            backgroundColor={seciliMi ? 'claude' : undefined}
-            hover={seciliMi ? undefined : { borderColor: 'claude' }}
+            paddingY={0}
+            backgroundColor={seciliMi ? 'claude' : DUGME_ZEMIN}
+            hover={seciliMi ? undefined : { backgroundColor: DUGME_UZERINDE }}
           >
             <Text size="caption" weight={seciliMi ? 'semibold' : 'medium'} color={seciliMi ? 'inverseText' : undefined}>
               {etiket}
             </Text>
             {sayi !== undefined && (
-              <Text size="caption" weight="semibold" tabular color={seciliMi ? 'inverseText' : 'subtle'}>
+              <Text size="caption" tabular color={seciliMi ? 'inverseText' : 'subtle'}>
                 {String(sayi)}
               </Text>
             )}
+          </Box>
+        </Button>
+      )
+    }
+
+    /** "Tamamlananları gizle": küçük aç-kapa anahtarı (masaüstünde SVG, terminalde yazı). */
+    const tamamlananAnahtari = () => {
+      if (!masaustu) {
+        return (
+          <Button key="tamamlananlari-gizle" plain label={m.tamamlananlariGizle} onPress={() => tamamlananGizlemeyiDegistir($)}>
+            <Text dimColor={!tamamlananGizli}>{`${tamamlananGizli ? '(  ●)' : '(○  )'} ${m.tamamlananlariGizle}`}</Text>
+          </Button>
+        )
+      }
+      const { Svg } = $.ui.resolve(e)
+      return (
+        <Button key="tamamlananlari-gizle" plain label={m.tamamlananlariGizle} onPress={() => tamamlananGizlemeyiDegistir($)}>
+          <Box key="tamamlananlari-gizle-kutu" flexDirection="row" alignItems="center" gap="xs">
+            <Svg source={anahtarSvg(tamamlananGizli, false)} alt={m.tamamlananlariGizle} width={22} height={12} />
+            <Text size="caption" dimColor={!tamamlananGizli}>
+              {m.tamamlananlariGizle}
+            </Text>
           </Box>
         </Button>
       )
@@ -1450,7 +1489,7 @@ export const register: Register = on => {
       const { Svg } = $.ui.resolve(e)
       return (
         <Button key={`durum-${s.o.anahtar}`} plain label={etiket} onPress={() => durumuDegistir($, s.o)}>
-          <Svg source={s.takildi ? TAKILDI_SVG : DURUM_SVG[s.etkin]} alt={etiket} width={16} height={16} />
+          <Svg source={s.takildi ? TAKILDI_SVG : DURUM_SVG[s.etkin]} alt={etiket} width={14} height={14} />
         </Button>
       )
     }
@@ -1545,7 +1584,7 @@ export const register: Register = on => {
             <Button key={`ac-${s.o.anahtar}`} plain label={basligi(s.o, m)} onPress={press => oturumuAc($, s.o, press.surface)}>
               <Box flexDirection="column">
                 <Text
-                  size="title"
+                  size="heading"
                   weight={s.o.buOturum ? 'bold' : 'semibold'}
                   wrap="truncate-end"
                   maxLines={1}
@@ -1555,9 +1594,12 @@ export const register: Register = on => {
                 </Text>
                 <Box flexDirection="row" gap={1}>
                   {s.o.hesapKimligi !== '' && (
-                    <Text size="caption" weight="medium" color={renkler.get(s.o.hesapKimligi) ?? '#2563eb'}>
-                      {hesapEtiketiAdi(s.o.hesapKimligi)}
-                    </Text>
+                    // Hesap adı daralmaz: uzun alt yazı onu iki satıra bölmesin ("Bu / hesap").
+                    <Box flexShrink={0}>
+                      <Text size="caption" weight="medium" color={renkler.get(s.o.hesapKimligi) ?? '#2563eb'}>
+                        {hesapEtiketiAdi(s.o.hesapKimligi)}
+                      </Text>
+                    </Box>
                   )}
                   <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>
                     {altYazi(s)}
@@ -1626,8 +1668,6 @@ export const register: Register = on => {
       return anahtar ? hesapEtiketiAdi(anahtar) : m.hesapYok
     }
 
-    const tamamlananlar = satirlar.filter(s => !s.gizli && s.sabit === 0 && s.etkin === 'tamamlandi').map(s => s.o)
-
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" gap={1} alignItems="center">
@@ -1676,24 +1716,7 @@ export const register: Register = on => {
           </Text>
           {GRUP_MODLARI.map(g => cip(`grup-modu-${g}`, m.grupModu[g], mod === g, undefined, () => grupModunuSec($, g)))}
           <Box flexGrow={1} />
-          {tamamlananlar.length > 0 && (
-            <Button key="tamamlananlari-gizle" plain dimColor label={m.tamamlananlariGizle} onPress={() => gizlemeyiDegistir($, tamamlananlar, true)}>
-              <Text size="caption">{`⊘ ${m.tamamlananlariGizle}`}</Text>
-            </Button>
-          )}
-          {gorunum.gizliSayisi > 0 && (
-            <Button
-              key="gizlenenler"
-              plain
-              dimColor
-              label={gizliGoster ? m.gizlenenleriSakla(gorunum.gizliSayisi) : m.gizlenenleriGoster(gorunum.gizliSayisi)}
-              onPress={() => update($, gizlenenleriGoster, eski => !eski)}
-            >
-              <Text size="caption">
-                {gizliGoster ? m.gizlenenleriSakla(gorunum.gizliSayisi) : m.gizlenenleriGoster(gorunum.gizliSayisi)}
-              </Text>
-            </Button>
-          )}
+          {tamamlananAnahtari()}
         </Box>
         {renkler.size > 0 && (
           <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">

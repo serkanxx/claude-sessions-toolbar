@@ -132,6 +132,8 @@ type Secenekler = {
   /** Claude Code'un `language` ayarı (/config satırı). */
   dilAyari?: string
   ortamDegiskenleri?: Record<string, string>
+  /** Depoda baştan duranlar (önceki oturumların kalıcı tercihleri). */
+  depo?: Record<string, unknown>
 }
 
 /** Sahte Windows ortamı: dosya ağacı, ortam değişkenleri, saat, depo, süreç, panel, bildirimler ve ses. */
@@ -155,8 +157,8 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
   const dosyalar = temelDosyalar()
   const git = { cikti: '' }
   const saat = mock.clock(on, { now: T })
-  mock.store(on)
-  mock.env(on, { USERPROFILE: 'C:\\ev', APPDATA: 'C:\\ev\\AppData\\Roaming', ...secenek.ortamDegiskenleri })
+  mock.store(on, secenek.depo)
+  mock.env(on,{ USERPROFILE: 'C:\\ev', APPDATA: 'C:\\ev\\AppData\\Roaming', ...secenek.ortamDegiskenleri })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
   on('session.root', () => ({ value: KLASOR }))
@@ -292,33 +294,39 @@ const YAN = {
 
 const MENU = { plugin: 'arac-cubugu', component: 'ContextMenu', props: {} } as const
 
-test('masaüstünde çubuk: çerçeveli "Oturumlar" düğmesi ve aç-kapa anahtarı paneli açar/kapatır; açıkken vurgulu', async ($, on) => {
+/** İstem kutusunun altındaki satırın sağı (uygulamanın mod etiketleri). */
+const ALT = { plugin: 'arac-cubugu', component: 'SessionMode', props: { modes: [] } } as const
+
+test('masaüstünde çubuk: tek alçak "Oturumlar" düğmesi, aç-kapa anahtarı içinde; paneli açar/kapatır, açıkken vurgulu', async ($, on) => {
   const ortam = await kur($, on)
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
   expect(await bant.find({ type: 'Client' })).toBeUndefined()
-  expect((await bant.find({ key: 'cubuk-anahtar' }))?.props.label).toBe('Panel kapalı')
+  // Anahtar ayrı düğme değil (üzerine gelince oynuyordu): düğmenin içinde, durumunu adıyla söyler
+  expect(await bant.find({ key: 'cubuk-anahtar' })).toBeUndefined()
+  const dugmeler = (await bant.findAll({ type: 'Button' })).map(b => b.key)
+  expect(dugmeler).toEqual(['cubuk-oturumlar', 'cubuk-ok'])
+  const anahtar = async () => JSON.stringify((await bant.find({ key: 'cubuk-oturumlar' }))?.children)
+  expect(await anahtar()).toContain('"alt":"Panel kapalı"')
   const cizim = JSON.stringify(await bant.drawn())
   expect(cizim).toContain('Oturumlar')
   expect(cizim.indexOf('▾')).toBeGreaterThan(cizim.indexOf('Oturumlar'))
-  expect(cizim).toContain('"borderStyle":"round"')
+  // Çerçevesiz (çerçeve yükseklik ekliyor), dikey iç boşluk yok
+  expect(cizim).not.toContain('"borderStyle"')
+  expect(cizim).toContain('"paddingY":0')
   await bant.press({ key: 'cubuk-oturumlar' })
   await ortam.saat.settle()
   expect(ortam.acilan.at(-1)).toBe('oturumlar')
   expect(ortam.basliklar.at(-1)).toBe('Oturumlar')
-  expect((await bant.find({ key: 'cubuk-anahtar' }))?.props.label).toBe('Panel açık')
-  expect(JSON.stringify(await bant.drawn())).toContain('"borderColor":"claude"')
+  expect(await anahtar()).toContain('"alt":"Panel açık"')
+  expect(JSON.stringify(await bant.drawn())).toContain('"color":"claude"')
   // Değiştiği an topuz kayarak çizilir; sonra durağan
-  expect(JSON.stringify((await bant.find({ key: 'cubuk-anahtar' }))?.children)).toContain('animate')
+  expect(await anahtar()).toContain('animate')
   await ortam.saat.advance(1000)
   await bant.redraw()
-  expect(JSON.stringify((await bant.find({ key: 'cubuk-anahtar' }))?.children)).not.toContain('animate')
-  // Anahtar kapatır ve yeniden açar
-  await bant.press({ key: 'cubuk-anahtar' })
+  expect(await anahtar()).not.toContain('animate')
+  await bant.press({ key: 'cubuk-oturumlar' })
   expect(ortam.kapanan.at(-1)).toBe('oturumlar')
-  expect((await bant.find({ key: 'cubuk-anahtar' }))?.props.label).toBe('Panel kapalı')
-  await bant.press({ key: 'cubuk-anahtar' })
-  await ortam.saat.settle()
-  expect(ortam.acilan.length).toBe(2)
+  expect(await anahtar()).toContain('"alt":"Panel kapalı"')
   await bant.unmount()
 })
 
@@ -345,24 +353,29 @@ test('terminalde çubuk tek satırlık yazı: basınca ters renk; yazı paneli a
   await bant.unmount()
 })
 
-test('masaüstünde ▾ çubuğu kapatır, bantta yalnız küçük ▴ düğmesi kalır; masaüstünde hiçbir yerde Client yok', async ($, on) => {
+test('masaüstünde ▾ çubuğu tamamen kapatır: bant hiç çizilmez, alt satırda yalnız renkli ▴ kalır; masaüstünde Client yok', async ($, on) => {
   const ortam = await kur($, on)
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
   const yan = await $.ui.mount({ ...YAN, surface: 'desktop' })
+  const alt = await $.ui.mount({ ...ALT, surface: 'desktop' })
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
+  expect(await alt.find({ key: 'cubuk-ac' })).toBeUndefined()
   await bant.press({ key: 'cubuk-ok' })
-  expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeUndefined()
-  expect(await bant.find({ key: 'cubuk-anahtar' })).toBeUndefined()
-  expect((await bant.find({ key: 'cubuk-ac' }))?.props.label).toBe('Oturumlar çubuğunu göster')
-  expect(JSON.stringify(await bant.drawn())).toContain('▴')
-  expect(await bant.find({ type: 'Client' })).toBeUndefined()
-  // İstem kutusunun yanı masaüstünde boş kalır (orada düğme çizilemez, Client yüklenmeyebilir)
+  // Bant boş: hiçbir şey çizilmez
+  expect(await bant.find({ type: 'Button' })).toBeUndefined()
+  expect(JSON.stringify(await bant.drawn())).not.toContain('Oturumlar')
+  // Alt satırda (uygulamanın mod etiketlerinin yanında) renkli ▴
+  expect((await alt.find({ key: 'cubuk-ac' }))?.props.label).toBe('Oturumlar çubuğunu göster')
+  const ok = JSON.stringify((await alt.find({ key: 'cubuk-ac' }))?.children)
+  expect(ok).toContain('▴')
+  expect(ok).toContain('"color":"claude"')
+  expect(await alt.find({ type: 'Client' })).toBeUndefined()
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
-  expect(JSON.stringify(await yan.drawn())).not.toContain('▴')
-  await bant.press({ key: 'cubuk-ac' })
-  expect(await bant.find({ key: 'cubuk-ac' })).toBeUndefined()
+  await alt.press({ key: 'cubuk-ac' })
+  expect(await alt.find({ key: 'cubuk-ac' })).toBeUndefined()
   expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeDefined()
   expect(ortam.acilan).toEqual([])
+  await alt.unmount()
   await yan.unmount()
   await bant.unmount()
 })
@@ -426,7 +439,8 @@ test('satırın tamamı oturumu açan tek kart; başlık büyük, alt bilgi kü�
   expect(kart).toContain('Biten iş')
   expect(kart).toContain('bu@ornek.test')
   expect(kart).toContain('3 test geçti')
-  expect((await panel.find({ type: 'Text', text: 'Biten iş' }))?.props.size).toBe('title')
+  // "title" aşırı büyük bulundu (17 Ara): bir boy küçük
+  expect((await panel.find({ type: 'Text', text: 'Biten iş' }))?.props.size).toBe('heading')
   expect((await panel.find({ type: 'Text', text: /3 test geçti/ }))?.props.size).toBe('caption')
   await panel.unmount()
   await bant.unmount()
@@ -611,20 +625,33 @@ test('not ve #etiket eklenir, satırda görünür ve aramada bulunur; boş not s
   await bant.unmount()
 })
 
-test('listeden gizle: satır kalkar, "Gizlenenleri göster" ile soluk görünür ve geri getirilir', async ($, on) => {
+test('"Tamamlananları gizle" anahtarı: açıkken tamamlananlar ve gizlenenler yok; kapalıyken gizlenen soluk, ↺ geri getirir', async ($, on) => {
   const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
+  // Eski "Gizlenenleri göster/sakla" düğmesi yok
+  expect(await panel.find({ key: 'gizlenenler' })).toBeUndefined()
+  expect((await panel.find({ key: 'tamamlananlari-gizle' }))?.props.label).toBe('Tamamlananları gizle')
+  // Anahtar kapalıyken gizlenen satır yerinde kalır, soluk; işlemi "Listede göster" olur
   await panel.press({ key: `gizle-m:${L_BITTI}` })
-  expect(await panel.find({ key: `ac-m:${L_BITTI}` })).toBeUndefined()
-  expect((await panel.find({ key: 'filtre-tumu' }))?.props.label).toBe('Tümü 4')
-  await panel.press({ key: 'gizlenenler' })
+  expect((await panel.find({ key: 'filtre-tumu' }))?.props.label).toBe('Tümü 5')
   expect((await panel.find({ type: 'Text', text: 'Biten iş' }))?.props.dimColor).toBe(true)
   expect((await panel.find({ key: `gizle-m:${L_BITTI}` }))?.props.label).toBe('Listede göster')
-  await panel.press({ key: `gizle-m:${L_BITTI}` })
-  expect(await panel.find({ key: 'gizlenenler' })).toBeUndefined()
-  expect((await panel.find({ type: 'Text', text: 'Biten iş' }))?.props.dimColor).not.toBe(true)
-  // Toplu: tamamlananların hepsi gizlenir
+  // Açık: tamamlananlar ve gizlenenler listede yok
   await panel.press({ key: 'tamamlananlari-gizle' })
+  expect(await kartlar(panel)).toEqual([`ac-m:${L_BU}`, `ac-m:${L_DIGER1}`])
+  expect((await panel.find({ key: 'filtre-tumu' }))?.props.label).toBe('Tümü 2')
+  // Kapalı: hepsi geri; ↺ gizlemeyi kaldırır
+  await panel.press({ key: 'tamamlananlari-gizle' })
+  expect((await panel.find({ key: 'filtre-tumu' }))?.props.label).toBe('Tümü 5')
+  await panel.press({ key: `gizle-m:${L_BITTI}` })
+  expect((await panel.find({ type: 'Text', text: 'Biten iş' }))?.props.dimColor).not.toBe(true)
+  await panel.unmount()
+  await bant.unmount()
+})
+
+test('"Tamamlananları gizle" kalıcı: yeni oturumda da açık gelir', async ($, on) => {
+  const { saat } = await kur($, on, { depo: { 'tamamlananlari-gizle': true } })
+  const { bant, panel } = await paneliAc($, saat)
   expect(await kartlar(panel)).toEqual([`ac-m:${L_BU}`, `ac-m:${L_DIGER1}`])
   await panel.unmount()
   await bant.unmount()
@@ -655,6 +682,18 @@ test('/oturumlar komutu kayıtlı; paneli açar ve kapatır', async ($, on) => {
   const kapanis = await $.command.run({ command: 'oturumlar', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
   expect(kapanis.text).toBe('Oturumlar paneli kapandı.')
   expect(ortam.kapanan.at(-1)).toBe('oturumlar')
+})
+
+test('çubuk kapalıyken /oturumlar çubuğu da geri getirir (▴ görünmezse yedek yol)', async ($, on) => {
+  const ortam = await kur($, on)
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  await bant.press({ key: 'cubuk-ok' })
+  expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeUndefined()
+  await $.command.run({ command: 'oturumlar', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  await ortam.saat.settle()
+  expect(await bant.find({ key: 'cubuk-oturumlar' })).toBeDefined()
+  expect(ortam.acilan.at(-1)).toBe('oturumlar')
+  await bant.unmount()
 })
 
 // ---------------------------------------------------------------- durum satırı, bildirim, takılma, çakışma

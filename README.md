@@ -44,15 +44,15 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 ## Kullanım
 
 - **Oturumlar** düğmesi ve içindeki **sayaç** (↻ çalışan, ⌛ son 7 günde etkinliği olan tamamlanmayan,
-  ⚠ takılan): yandaki paneli açar / kapatır. Masaüstünde yuvarlak çerçeveli bir düğmedir; üzerine gelince
-  vurgulanır, panel açıkken turuncu çerçeve ve hafif dolgu alır. Yanındaki **aç-kapa anahtarı** panelin
-  durumunu gösterir ve değiştirir (topuz kayarak yer değiştirir). Terminalde aynı satır yazıyla çizilir;
-  basınca yazı ters renk olur. `/oturumlar` komutu da paneli açar / kapatır. Paneldeki süzgeç tüm sayıyı
-  gösterir.
-- **Sağdaki ▾**: çubuğu kapatır; masaüstünde bandın sağ ucunda yalnız küçük bir **▴** düğmesi, terminalde
-  istem kutusunun sağında **▴** kalır; ona tıklayınca çubuk geri gelir. Ok görünmezse sohbette sağ tıklayıp
-  **Oturumlar çubuğunu göster** seçilir.
-- Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.1`).
+  ⚠ takılan): yandaki paneli açar / kapatır. Masaüstünde tek, alçak bir hap düğmedir; üzerine gelince
+  koyulaşır, panel açıkken vurgu renginde olur. Düğmenin içindeki **aç-kapa anahtarı** panelin durumunu
+  gösterir (topuz kayarak yer değiştirir). Terminalde aynı satır yazıyla çizilir; basınca yazı ters renk
+  olur. `/oturumlar` komutu da paneli açar / kapatır (çubuk kapalıysa onu da geri getirir). Paneldeki
+  süzgeç tüm sayıyı gösterir.
+- **Sağdaki ▾**: çubuğu tamamen kapatır (bant hiç çizilmez); yalnız renkli **▴** kalır: masaüstünde istem
+  kutusunun altındaki satırın sağında, terminalde istem kutusunun sağında. Ona tıklayınca çubuk geri gelir.
+  Ok görünmezse sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir ya da `/oturumlar` yazılır.
+- Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.2`).
 
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
   büyük-küçük harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır.
@@ -61,8 +61,9 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 - **Durum simgeleri**: dönen simge = çalışıyor, kum saati = tamamlanmadı, yeşil tik = tamamlandı, kırmızı
   ünlem = takıldı. Simgeye tıklamak durumu elle değiştirir; otomatik duruma gelince elle işaret kalkar.
 - **Satırın sağındaki işlemler**: 📌 sabitler (en üstte "Sabitlenenler" grubu), ✎ not ekler (notta
-  `#etiket` yazılabilir; aramada bulunur), ⊘ listeden gizler. **Tamamlananları gizle** hepsini birden
-  gizler; **Gizlenenleri göster** onları soluk gösterir, ↺ geri getirir. Gizlenen oturumda yeni etkinlik
+  `#etiket` yazılabilir; aramada bulunur), ⊘ gizler. Üstteki **Tamamlananları gizle** anahtarı açıkken
+  tamamlananlar (sabitlenenler hariç) ve gizlenenler listede görünmez; kapalıyken hepsi görünür, gizlenenler
+  soluk durur ve ↺ ile geri alınır. Anahtar oturumlar arasında kalıcıdır. Gizlenen oturumda yeni etkinlik
   olursa kendiliğinden listeye döner. Uygulamanın arşivine dokunulmaz.
 - **Takılan oturum**: 10 dakikadan uzun onay bekleyen ya da turu yarıda kalan (son 24 saatte) oturum
   kırmızı işaretlenir, ne kadar süredir takılı olduğu yazar.

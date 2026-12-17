@@ -61,7 +61,13 @@ const CubukIstemci: ClientModule<Ozellikler, Durum> = (ozellikler, yuzey) => {
     if (genislik > 0 && olay.x >= genislik - OK_GENISLIGI) yuzey.post({ eylem: 'kapat' })
     else if (dugmede(olay.x)) yuzey.post({ eylem: 'panel' })
   })
-  if (ozellikler.tur === 'ok') return <Text dimColor>▴</Text>
+  if (ozellikler.tur === 'ok') {
+    return (
+      <Text color="claude" bold>
+        ▴
+      </Text>
+    )
+  }
   const sayac = ozellikler.sayac
   const acik = ozellikler.acik === true
   return (

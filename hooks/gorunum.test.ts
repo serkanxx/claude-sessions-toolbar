@@ -55,7 +55,7 @@ function girdi(satirlar: GorunumSatiri[], ek: Partial<GorunumGirdisi> = {}): Gor
     filtre: 'tumu',
     grupModu: 'yok',
     kapaliGruplar: [],
-    gizlenenleriGoster: false,
+    tamamlananGizle: false,
     adet: 30,
     simdi: SIMDI,
     ofsetDk: IST,
@@ -160,12 +160,27 @@ test('görünüm: sabitlenenler en üstte; gruplar sırayla; kapalı grup satır
   expect(suzgec.gosterilen).toBe(1)
 })
 
-test('gizlenenler süzgeç sayılarına girmez; göster açıkken girer', () => {
-  const satirlar = satirlariHazirla([satir('m:a'), satir('m:b')], {}, {}, { 'm:b': SIMDI }, SIMDI)
-  const gizli = gorunumuKur(girdi(satirlar))
-  expect(gizli.sayilar.tumu).toBe(1)
-  expect(gizli.gizliSayisi).toBe(1)
-  expect(gorunumuKur(girdi(satirlar, { gizlenenleriGoster: true })).sayilar.tumu).toBe(2)
+test('"Tamamlananları gizle" açıkken tamamlananlar (sabit hariç) ve elle gizlenenler listede ve sayılarda yok; kapalıyken hepsi var', () => {
+  const satirlar = satirlariHazirla(
+    [
+      satir('m:bitti'),
+      satir('m:sabit-bitti'),
+      satir('m:bekleyen', { durum: 'bekliyor' }),
+      satir('m:gizli-bekleyen', { durum: 'bekliyor' }),
+      satir('m:calisan', { durum: 'calisiyor' }),
+    ],
+    {},
+    { 'm:sabit-bitti': { sabit: 1 } },
+    { 'm:gizli-bekleyen': SIMDI },
+    SIMDI,
+  )
+  const kapali = gorunumuKur(girdi(satirlar))
+  expect(kapali.sayilar.tumu).toBe(5)
+  expect(kapali.gizliSayisi).toBe(0)
+  const acik = gorunumuKur(girdi(satirlar, { tamamlananGizle: true }))
+  expect(acik.gruplar.flatMap(g => g.satirlar.map(s => s.o.anahtar))).toEqual(['m:sabit-bitti', 'm:calisan', 'm:bekleyen'])
+  expect(acik.sayilar).toEqual({ tumu: 3, calisiyor: 1, bekliyor: 1, tamamlandi: 1 })
+  expect(acik.gizliSayisi).toBe(2)
 })
 
 test('not parçaları: #sözcükler etiket', () => {
