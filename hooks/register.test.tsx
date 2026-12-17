@@ -1,9 +1,10 @@
 // Araç çubuğu ve Oturumlar panelinin testleri: sahte bir Windows dosya ağacıyla tarama, çizim ve
-// tıklamalar (açılıp kapanan düğme, arama, elle durum, hesap adı, oturum açma) terminal ve masaüstünde.
+// tıklamalar (açılıp kapanan düğme, arama, elle durum, hesap adı, oturum açma) terminal ve masaüstünde;
+// sabit yazıların Claude'un arayüz diline göre seçilmesi.
 
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { FsEntry, On } from 'claude-code'
+import type { ConfigRow, FsEntry, On } from 'claude-code'
 
 const BANT = {
   plugin: 'arac-cubugu',
@@ -46,6 +47,8 @@ const CLI_DIGER1 = '44444444-0000-4000-8000-000000000004'
 const CLI_DIGER2 = '55555555-0000-4000-8000-000000000005'
 const CLI_T = '66666666-0000-4000-8000-000000000006'
 const D = '/ev/AppData/Roaming/Claude/claude-code-sessions'
+/** Claude Desktop'ın ayar dosyası: arayüz dili `locale` burada (gerçeğinde yanında başka alanlar da var). */
+const MASAUSTU_AYARLARI = '/ev/AppData/Roaming/Claude/config.json'
 const KLASOR = 'C:\\p\\proje'
 
 const j = (s: unknown) => JSON.stringify(s)
@@ -86,20 +89,40 @@ type Kayitlar = {
   calistirilan: { argv: readonly string[]; cwd?: string }[]
   bildirimler: string[]
   acilan: string[]
+  /** Panel her açılışta (ya da yeniden başlıklandırmada) hangi başlıkla açıldı. */
+  basliklar: string[]
   kapanan: string[]
 }
 
+type Secenekler = {
+  reddedilenKlasor?: string
+  /** Claude Desktop'ın arayüz dili; null: masaüstü ayar dosyası yok. */
+  yerel?: string | null
+  /** Claude Code'un `language` ayarı (/config satırı). */
+  dilAyari?: string
+  ortamDegiskenleri?: Record<string, string>
+}
+
 /** Sahte Windows ortamı: dosya ağacı, ortam değişkenleri, saat, depo, süreç, panel ve bildirimler. */
-function ortamKur(on: On, reddedilenKlasor?: string): Kayitlar & { saat: ReturnType<typeof mock.clock> } {
-  const kayitlar: Kayitlar = { calistirilan: [], bildirimler: [], acilan: [], kapanan: [] }
+function ortamKur(on: On, secenek: Secenekler = {}): Kayitlar & { saat: ReturnType<typeof mock.clock>; dil: { yerel: string | null } } {
+  const kayitlar: Kayitlar = { calistirilan: [], bildirimler: [], acilan: [], basliklar: [], kapanan: [] }
+  const dil = { yerel: secenek.yerel === undefined ? 'tr' : secenek.yerel }
   const saat = mock.clock(on, { now: T })
   mock.store(on)
-  mock.env(on, { USERPROFILE: 'C:\\ev', APPDATA: 'C:\\ev\\AppData\\Roaming' })
+  mock.env(on, { USERPROFILE: 'C:\\ev', APPDATA: 'C:\\ev\\AppData\\Roaming', ...secenek.ortamDegiskenleri })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
   on('session.root', () => ({ value: KLASOR }))
   on('session.id', () => ({ value: BU_CLI }))
+  on('config.list', () => {
+    const satirlar = secenek.dilAyari
+      ? [{ key: 'language', label: 'Language', kind: 'text', value: secenek.dilAyari, provider: { plugin: 'engine' }, isLocked: false }]
+      : []
+    return { value: satirlar as unknown as ConfigRow[] }
+  })
   on('ui.open', (_, e) => {
     kayitlar.acilan.push(e.id)
+    kayitlar.basliklar.push(e.title ?? '')
     return { value: { isPlaced: true } }
   })
   on('ui.close', (_, e) => {
@@ -118,7 +141,7 @@ function ortamKur(on: On, reddedilenKlasor?: string): Kayitlar & { saat: ReturnT
   on('fs.exists', () => ({ value: true }))
   on('fs.list', (_, e) => {
     const klasor = duzYol(e.path).replace(/\/+$/, '')
-    if (reddedilenKlasor && klasor === reddedilenKlasor) throw new Error('EACCES: erişim reddedildi')
+    if (secenek.reddedilenKlasor && klasor === secenek.reddedilenKlasor) throw new Error('EACCES: erişim reddedildi')
     const onek = `${klasor}/`
     const girdiler = new Map<string, FsEntry>()
     for (const [yol, metin] of Object.entries(DOSYALAR)) {
@@ -135,11 +158,23 @@ function ortamKur(on: On, reddedilenKlasor?: string): Kayitlar & { saat: ReturnT
     return { value: [...girdiler.values()] }
   })
   on('fs.read', (_, e) => {
-    const metin = DOSYALAR[duzYol(e.path)]
+    const yol = duzYol(e.path)
+    if (yol === MASAUSTU_AYARLARI) {
+      if (dil.yerel === null) throw new Error(`ENOENT: ${e.path}`)
+      return { value: j({ locale: dil.yerel, 'oauth:tokenCache': 'okunmamali', userThemeMode: 'system' }) }
+    }
+    const metin = DOSYALAR[yol]
     if (metin === undefined) throw new Error(`ENOENT: ${e.path}`)
     return { value: e.offset === undefined ? metin : metin.slice(e.offset, e.offset + (e.length ?? metin.length)) }
   })
-  return { ...kayitlar, saat }
+  return { ...kayitlar, saat, dil }
+}
+
+/** Ortamı kurar ve oturumu başlatır (dil oturum başında bulunur). */
+async function kur($: Engine, on: On, secenek: Secenekler = {}) {
+  const ortam = ortamKur(on, secenek)
+  await $.session.start({ cwd: KLASOR, surface: 'desktop', isInteractive: true })
+  return ortam
 }
 
 /** Araç çubuğundaki düğmeye basıp paneli açar, taramayı bitirir ve paneli çizer. */
@@ -165,7 +200,7 @@ const YAN = {
 const MENU = { plugin: 'arac-cubugu', component: 'ContextMenu', props: {} } as const
 
 test('araç çubuğu tek satırlık yazı: "Oturumlar" paneli açar ve kapatır, ▾ en sağda', async ($, on) => {
-  const ortam = ortamKur(on)
+  const ortam = await kur($, on)
   for (const surface of ['terminal', 'desktop'] as const) {
     const bant = await $.ui.mount({ ...BANT, surface })
     expect(await bant.find({ type: 'Button' })).toBeUndefined()
@@ -176,6 +211,7 @@ test('araç çubuğu tek satırlık yazı: "Oturumlar" paneli açar ve kapatır,
     await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
     await ortam.saat.settle()
     expect(ortam.acilan.at(-1)).toBe('oturumlar')
+    expect(ortam.basliklar.at(-1)).toBe('Oturumlar')
     expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('claude')
     await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
     expect(ortam.kapanan.at(-1)).toBe('oturumlar')
@@ -184,7 +220,7 @@ test('araç çubuğu tek satırlık yazı: "Oturumlar" paneli açar ve kapatır,
 })
 
 test('▾ çubuğu tamamen kapatır; istem kutusunun sağında yalnız ▴ kalır, ona basınca çubuk geri gelir', async ($, on) => {
-  const ortam = ortamKur(on)
+  const ortam = await kur($, on)
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
   const yan = await $.ui.mount({ ...YAN, surface: 'desktop' })
   expect(await yan.find({ type: 'Client' })).toBeUndefined()
@@ -201,7 +237,7 @@ test('▾ çubuğu tamamen kapatır; istem kutusunun sağında yalnız ▴ kalı
 })
 
 test('çubuk kapalıyken sağ tık menüsünde yedek "Oturumlar çubuğunu göster" var', async ($, on) => {
-  ortamKur(on)
+  await kur($, on)
   const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
   const menu = await $.ui.mount({ ...MENU, surface: 'desktop' })
   expect(await menu.find({ key: 'cubuk-goster' })).toBeUndefined()
@@ -215,7 +251,7 @@ test('çubuk kapalıyken sağ tık menüsünde yedek "Oturumlar çubuğunu göst
 })
 
 test('satırın tamamı oturumu açan tek kart; başlık büyük, alt bilgi küçük yazı', async ($, on) => {
-  const { saat } = ortamKur(on)
+  const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
   const kart = JSON.stringify((await panel.find({ key: `ac-m:${L_BITTI}` }))?.children)
   expect(kart).toContain('Biten iş')
@@ -228,7 +264,7 @@ test('satırın tamamı oturumu açan tek kart; başlık büyük, alt bilgi kü�
 })
 
 test('panelde en üstte arama kutusu; durum simgeleri ve renkli hesap adları listelenir', async ($, on) => {
-  const { saat } = ortamKur(on)
+  const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
   const agac = JSON.stringify(await panel.drawn())
   expect(agac.indexOf('"arama"')).toBeGreaterThan(-1)
@@ -246,7 +282,7 @@ test('panelde en üstte arama kutusu; durum simgeleri ve renkli hesap adları li
 })
 
 test('e-posta etiketi tıklanamaz; e-postası bulunamayan hesabın etiketi tıklanabilir', async ($, on) => {
-  const { saat } = ortamKur(on)
+  const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
   expect(await panel.find({ key: `hesap-${HESAP_BU}` })).toBeUndefined()
   expect(await panel.find({ type: 'Text', text: 'bu@ornek.test' })).toBeDefined()
@@ -256,7 +292,7 @@ test('e-posta etiketi tıklanamaz; e-postası bulunamayan hesabın etiketi tıkl
 })
 
 test('arama Türkçe harf, büyük-küçük harf ve sözcük sırasından bağımsız süzer', async ($, on) => {
-  const { saat } = ortamKur(on)
+  const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
   await panel.input({ key: 'arama', text: 'IKINCI BASKA', kind: 'change' })
   expect(await panel.find({ type: 'Text', text: 'Başka hesap ikinci' })).toBeDefined()
@@ -275,7 +311,7 @@ test('arama Türkçe harf, büyük-küçük harf ve sözcük sırasından bağı
 })
 
 test('simgeye tıklamak durumu sırayla değiştirir; otomatik duruma gelince elle işaret kalkar', async ($, on) => {
-  const { saat } = ortamKur(on)
+  const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
   const etiket = async () => (await panel.find({ key: `durum-m:${L_BITTI}` }))?.props.label
   expect(await etiket()).toBe('Tamamlandı')
@@ -292,7 +328,7 @@ test('simgeye tıklamak durumu sırayla değiştirir; otomatik duruma gelince el
 })
 
 test('e-postası bulunamayan hesaba çift tıklayınca ad verilir; ad o hesabın tüm satırlarında görünür', async ($, on) => {
-  const { saat } = ortamKur(on)
+  const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat)
   // Tek tıklama düzenlemeyi açmaz
   await panel.press({ key: `hesap-${HESAP_DIGER}` })
@@ -302,6 +338,7 @@ test('e-postası bulunamayan hesaba çift tıklayınca ad verilir; ad o hesabın
   await panel.press({ key: `hesap-${HESAP_DIGER}` })
   await panel.press({ key: `hesap-${HESAP_DIGER}` })
   expect(await panel.find({ type: 'Input', key: 'hesap-adi' })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: /için yeni ad/ })).toBeDefined()
   await panel.input({ key: 'hesap-adi', text: 'İş hesabı' })
   expect(await panel.find({ key: 'hesap-adi' })).toBeUndefined()
   expect((await panel.find({ key: `hesap-${HESAP_DIGER}` }))?.text).toBe('İş hesabı')
@@ -313,7 +350,7 @@ test('e-postası bulunamayan hesaba çift tıklayınca ad verilir; ad o hesabın
 })
 
 test('oturuma tıklamak açar: bu hesap ve diğer hesap masaüstünde, terminal oturumu terminalde', async ($, on) => {
-  const ortam = ortamKur(on)
+  const ortam = await kur($, on)
   const { bant, panel } = await paneliAc($, ortam.saat)
   const islemler = () => ortam.calistirilan.filter(c => c.argv[0] !== 'tasklist')
 
@@ -345,7 +382,7 @@ test('oturuma tıklamak açar: bu hesap ve diğer hesap masaüstünde, terminal 
 })
 
 test('terminal yüzeyinde simgeler işaret olarak çizilir ve tıklanabilir', async ($, on) => {
-  const { saat } = ortamKur(on)
+  const { saat } = await kur($, on)
   const { bant, panel } = await paneliAc($, saat, 'terminal')
   expect((await panel.find({ key: `durum-m:${L_BITTI}` }))?.text).toBe('✔')
   expect((await panel.find({ key: `durum-m:${L_DIGER1}` }))?.text).toBe('⌛')
@@ -356,11 +393,111 @@ test('terminal yüzeyinde simgeler işaret olarak çizilir ve tıklanabilir', as
 })
 
 test('okunamayan klasör kırmızı hata satırı verir, kalan oturumlar listelenir', async ($, on) => {
-  const { saat } = ortamKur(on, D)
+  const { saat } = await kur($, on, { reddedilenKlasor: D })
   const { bant, panel } = await paneliAc($, saat)
   const hata = await panel.find({ type: 'Text', text: /Masaüstü oturum kayıtları okunamadı/ })
   expect(hata?.props.color).toBe('error')
   expect(await panel.find({ type: 'Text', text: 'Testleri çalıştır' })).toBeDefined()
   await panel.unmount()
+  await bant.unmount()
+})
+
+// ---------------------------------------------------------------- dil
+
+test('Claude İngilizceyse sabit yazılar İngilizce; oturum adları ve uygulamanın özetleri çevrilmez', async ($, on) => {
+  const ortam = await kur($, on, { yerel: 'en-US' })
+  const { bant, panel } = await paneliAc($, ortam.saat)
+  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sessions')
+  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).not.toContain('Oturumlar')
+  expect(ortam.basliklar.at(-1)).toBe('Sessions')
+  const durumlar = (await panel.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('durum-')).map(b => b.props.label)
+  expect(durumlar).toEqual(['Running', 'Finished', 'Finished', 'Not finished', 'Finished'])
+  expect((await panel.find({ key: 'filtre-tumu' }))?.props.label).toBe('All 5')
+  expect((await panel.find({ key: 'yenile' }))?.props.label).toBe('Refresh')
+  expect(await panel.find({ type: 'Text', text: 'Accounts:' })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: 'Other account bbbb22' })).toBeDefined()
+  // Oturum adları ve uygulamanın yazdığı özet olduğu gibi; eklentinin nedeni İngilizce
+  expect(await panel.find({ type: 'Text', text: 'Biten iş' })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: /3 test geçti/ })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: /Running now/ })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: /Şu an çalışıyor/ })).toBeUndefined()
+  // İngilizce durum sözcükleriyle aranır
+  await panel.input({ key: 'arama', text: 'completed', kind: 'change' })
+  expect(await panel.find({ type: 'Text', text: 'Biten iş' })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: 'Başka hesap işi' })).toBeUndefined()
+  await panel.input({ key: 'arama', text: 'yokböyleoturum', kind: 'change' })
+  expect(await panel.find({ type: 'Text', text: 'No sessions found for "yokböyleoturum".' })).toBeDefined()
+  await panel.input({ key: 'arama', text: '', kind: 'change' })
+  await panel.press({ key: `ac-m:${L_BU}` })
+  expect(ortam.bildirimler.at(-1)).toBe('You are already in this session.')
+  await panel.unmount()
+  await bant.unmount()
+})
+
+test('uygulamanın dili değişince yazılar "Yenile"de yeni dile geçer, açık panelin başlığı da değişir', async ($, on) => {
+  const ortam = await kur($, on)
+  const { bant, panel } = await paneliAc($, ortam.saat)
+  expect((await panel.find({ key: 'yenile' }))?.props.label).toBe('Yenile')
+  ortam.dil.yerel = 'de-DE'
+  await panel.press({ key: 'yenile' })
+  await ortam.saat.settle()
+  expect((await panel.find({ key: 'yenile' }))?.props.label).toBe('Aktualisieren')
+  expect((await panel.find({ key: `durum-m:${L_BITTI}` }))?.props.label).toBe('Abgeschlossen')
+  expect(await panel.find({ type: 'Text', text: /Läuft gerade/ })).toBeDefined()
+  expect(ortam.basliklar.at(-1)).toBe('Sitzungen')
+  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sitzungen')
+  await panel.unmount()
+  await bant.unmount()
+})
+
+test('dil sırası: tanınmayan masaüstü dili geçilir; Claude Code ayarı, sonra LANG; hiçbiri yoksa İngilizce', async ($, on) => {
+  const yazi = async () => {
+    const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+    const cizim = JSON.stringify(await bant.drawn({ in: 'cubuk' }))
+    await bant.unmount()
+    return cizim
+  }
+  const ortam = await kur($, on, { yerel: 'am', dilAyari: 'japanese', ortamDegiskenleri: { LANG: 'de_DE.UTF-8' } })
+  expect(await yazi()).toContain('セッション')
+  // Masaüstü ayar dosyası yoksa ve Claude Code ayarı Japonca ise yine Japonca
+  ortam.dil.yerel = null
+  await $.session.start({ cwd: KLASOR, surface: 'desktop', isInteractive: true })
+  expect(await yazi()).toContain('セッション')
+})
+
+test('masaüstü ayarı ve Claude Code ayarı yoksa LANG okunur', async ($, on) => {
+  await kur($, on, { yerel: null, ortamDegiskenleri: { LANG: 'de_DE.UTF-8' } })
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sitzungen')
+  await bant.unmount()
+})
+
+test('hiçbir dil kaynağı yoksa İngilizce', async ($, on) => {
+  await kur($, on, { yerel: 'am' })
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  expect(JSON.stringify(await bant.drawn({ in: 'cubuk' }))).toContain('Sessions')
+  await bant.unmount()
+})
+
+test('yazının tıklanınca sayıldığı genişlik dile göre: geniş harfli Japonca yazıda daha uzun', async ($, on) => {
+  const ortam = await kur($, on, { yerel: 'ja-JP' })
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  await bant.resize({ columns: 80, rows: 1 })
+  // "セッション": 5 geniş harf = 10 sütun (+3): 12. sütun hâlâ yazının parçası
+  await bant.pointer({ type: 'up', x: 12, y: 0, button: 'left' })
+  await ortam.saat.settle()
+  expect(ortam.acilan.at(-1)).toBe('oturumlar')
+  expect(ortam.basliklar.at(-1)).toBe('セッション')
+  await bant.unmount()
+})
+
+test('Türkçede yazının sağındaki boşluğa basmak paneli açmaz', async ($, on) => {
+  const ortam = await kur($, on)
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  await bant.resize({ columns: 80, rows: 1 })
+  // "Oturumlar": 9 sütun (+3): 12. sütun boşluk
+  await bant.pointer({ type: 'up', x: 12, y: 0, button: 'left' })
+  await ortam.saat.settle()
+  expect(ortam.acilan).toEqual([])
   await bant.unmount()
 })

@@ -230,8 +230,18 @@ test('seçili projenin oturumları: durumlar, hesaplar, worktree, arşiv ve kard
   expect(bul('m:local_e')?.calismaYeri).toBe('wt1')
   expect(bul('m:local_e')?.calismaKlasoru).toBe('/p/proje/.claude/worktrees/wt1')
   expect(bul('t:t-wt')?.calismaYeri).toBe('wt2')
+  // Uygulamanın yazdığı açıklama veridir, olduğu gibi kalır; eklentinin nedenleri koddur (dile çizimde çevrilir).
   expect(bul('m:local_c')?.ayrinti).toBe('Push edeyim mi?')
-  expect(bul('m:local_h')?.ayrinti).toBe('Gönderilmemiş bir mesaj var')
+  expect(bul('m:local_c')?.ayrintiKodu).toBe('')
+  expect(bul('m:local_h')?.ayrinti).toBe('')
+  expect(bul('m:local_h')?.ayrintiKodu).toBe('gonderilmemis-mesaj')
+  expect(bul('m:local_a')?.ayrintiKodu).toBe('calisiyor')
+  expect(bul('t:t-soru')?.ayrintiKodu).toBe('soru-sordu')
+  expect(bul('t:t-wt')?.ayrintiKodu).toBe('tur-yarida')
+  expect(bul('t:t-canli')?.ayrintiKodu).toBe('calisiyor')
+  expect(bul('m:local_g')?.ayrintiKodu).toBe('ozet-yok')
+  // Hiçbir satırda Türkçe sabit yazı yok
+  expect(sonuc.oturumlar.some(o => /[çğıöşü]/i.test(o.ayrintiKodu))).toBe(false)
   expect(bul('t:t-bitti')?.kaynak).toBe('terminal')
   expect(bul('t:t-bitti')?.buHesap).toBe(true)
   expect(bul('t:t-bitti')?.masaustuKimligi).toBe('')
@@ -258,6 +268,7 @@ test('aynı konuşmayı paylaşan kayıtlar tek satırda birleşir; bu hesabın 
     baslik,
     durum,
     ayrinti: `${anahtar} ayrıntı`,
+    ayrintiKodu: '' as const,
     hesapKimligi: hesap,
     buHesap,
     masaustuKimligi: anahtar.slice(2),
@@ -329,7 +340,9 @@ test('hesap kimlikleri yapılandırma dosyası ve yedeklerinden okunur, ilk bulu
 test('okunamayan klasör hata satırı verir, kalan oturumlar yine listelenir', async () => {
   const { sonuc } = await tamTara(sahteDisk(disk(), [D]))
   expect(sonuc.hatalar.length).toBe(1)
-  expect(sonuc.hatalar[0]?.startsWith('Masaüstü oturum kayıtları okunamadı')).toBe(true)
+  expect(sonuc.hatalar[0]?.kod).toBe('masaustu-okunamadi')
+  expect(sonuc.hatalar[0]?.konum).toBe(D)
+  expect(sonuc.hatalar[0]?.neden).toContain('EACCES')
   expect(sonuc.oturumlar.some(o => o.anahtar === 't:t-bitti')).toBe(true)
   expect(sonuc.oturumlar.some(o => o.kaynak === 'masaustu')).toBe(false)
 })

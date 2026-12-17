@@ -1,14 +1,16 @@
-// Araç çubuğu: istem kutusunun üstünde bir satır. Küçük, açılıp kapanan "▸ Oturumlar" düğmesi yandaki
-// paneli açar/kapatır. Panelde en üstte arama kutusu, altında seçili projenin masaüstü ve terminal
+// Araç çubuğu: istem kutusunun üstünde bir satır. Solda "Oturumlar" yandaki paneli açar/kapatır, en sağda
+// ▾ çubuğu kapatır. Panelde en üstte arama kutusu, altında seçili projenin masaüstü ve terminal
 // oturumları (başka hesaplarınkiler dahil): çalışıyor = dönen simge, tamamlanmadı = kum saati,
 // tamamlandı = yeşil tik.
 //
-// - Oturumun adına tıklamak oturumu açar: masaüstü oturumları (başka hesabınkiler dahil) Claude
+// - Satıra tıklamak oturumu açar: masaüstü oturumları (başka hesabınkiler dahil) Claude
 //   Desktop'ta, terminal oturumları terminalde `claude --resume` ile.
 // - Durum simgesine tıklamak durumu elle değiştirir (tamamlandı → tamamlanmadı → çalışıyor → …);
 //   otomatik duruma gelince elle işaret kalkar.
 // - Hesabın e-postası ya da adı yerelde bulunursa o yazar ve tıklanamaz. Bulunamazsa "Bu hesap" /
 //   "Diğer hesap …" yazar; ona çift tıklamak ad verir, ad o hesabın tüm satırlarında görünür.
+// - Sabit yazılar (düğmeler, durum adları, bildirimler) Claude'un arayüz dilindedir (bkz. ./metinler.ts);
+//   oturum adları ve uygulamanın yazdığı özetler çevrilmez.
 //
 // Tarama panel açıkken arka planda, adım adım yapılır (bkz. ./cekirdek.ts); çizim yalnız $.state okur.
 
@@ -16,13 +18,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderSurface, Timer } from 'claude-code'
 
 import type {
+  Dil,
   DurumIsareti,
   HesapBilgisi,
   OturumDurumu,
   OturumFiltresi,
-  OturumKaynagi,
   OturumListesi,
   OturumSatiri,
+  TaramaHatasi,
 } from '../types'
 import {
   aramayaUyar,
@@ -37,9 +40,10 @@ import {
   tara,
 } from './cekirdek'
 import type { DosyaGirdisi, Onbellek, Okuyucu, TaramaOrtami } from './cekirdek'
+import { ayarAlani, dilKodu, ekranGenisligi, goreceZaman, METINLER } from './metinler'
+import type { Metinler } from './metinler'
 
 const PANEL = 'oturumlar'
-const PANEL_BASLIGI = 'Oturumlar'
 /** Bir seferde gösterilen satır. */
 const SAYFA = 30
 /** İlk tarama bitince yenileme aralığı. */
@@ -60,7 +64,8 @@ const CIFT_TIK_MS = 600
 const BOS_LISTE: OturumListesi = { proje: '', oturumlar: [], guncellendi: 0, kalanIs: 0, hatalar: [], hesaplar: {} }
 
 // Alanları değişirse etiketi değiştir: yeniden yüklemeden sonra eski biçimdeki değer okunmaz.
-const liste = atom({ plugin: 'arac-cubugu', key: 'liste' } as const, BOS_LISTE, { shape: 'liste-3' })
+// liste-4: durum nedeni ve hatalar yazı yerine kod.
+const liste = atom({ plugin: 'arac-cubugu', key: 'liste' } as const, BOS_LISTE, { shape: 'liste-4' })
 const filtre = atom({ plugin: 'arac-cubugu', key: 'filtre' } as const, 'tumu' as OturumFiltresi)
 const gosterilen = atom({ plugin: 'arac-cubugu', key: 'gosterilen' } as const, SAYFA)
 const acik = atom({ plugin: 'arac-cubugu', key: 'acik' } as const, false)
@@ -69,6 +74,7 @@ const isaretler = atom({ plugin: 'arac-cubugu', key: 'isaretler' } as const, {} 
 const hesapAdlari = atom({ plugin: 'arac-cubugu', key: 'hesapAdlari' } as const, {} as Record<string, string>)
 const duzenlenenHesap = atom({ plugin: 'arac-cubugu', key: 'duzenlenenHesap' } as const, '')
 const kucuk = atom({ plugin: 'arac-cubugu', key: 'kucuk' } as const, false)
+const dil = atom({ plugin: 'arac-cubugu', key: 'dil' } as const, 'en' as Dil)
 
 // ---------------------------------------------------------------- simgeler
 
@@ -99,31 +105,7 @@ const DURUM_SVG: Record<OturumDurumu, string> = {
   tamamlandi: TIK_SVG,
 }
 
-const DURUM_ADI: Record<OturumDurumu, string> = {
-  calisiyor: 'Çalışıyor',
-  bekliyor: 'Tamamlanmadı',
-  tamamlandi: 'Tamamlandı',
-}
-
-/** Aramada durum için de eşleşen sözcükler. */
-const DURUM_SOZCUKLERI: Record<OturumDurumu, string> = {
-  calisiyor: 'çalışıyor çalışan aktif yükleniyor loading',
-  bekliyor: 'tamamlanmadı tamamlanmayan bitmemiş bekliyor bekleyen yarım',
-  tamamlandi: 'tamamlandı tamamlanan bitti biten tamam',
-}
-
-const KAYNAK_ADI: Record<OturumKaynagi, string> = {
-  masaustu: 'Masaüstü',
-  terminal: 'Terminal',
-  vscode: 'VS Code',
-}
-
-const FILTRELER: { deger: OturumFiltresi; ad: string }[] = [
-  { deger: 'tumu', ad: 'Tümü' },
-  { deger: 'calisiyor', ad: 'Çalışan' },
-  { deger: 'bekliyor', ad: 'Tamamlanmayan' },
-  { deger: 'tamamlandi', ad: 'Tamamlanan' },
-]
+const FILTRELER: OturumFiltresi[] = ['tumu', 'calisiyor', 'bekliyor', 'tamamlandi']
 
 /** Simgeye her tıklamada durum bu sırayla ilerler. */
 const DURUM_SIRASI: OturumDurumu[] = ['tamamlandi', 'bekliyor', 'calisiyor']
@@ -185,6 +167,10 @@ type Sabitler = Omit<TaramaOrtami, 'canliPidler'> & {
   macMi: boolean
   /** Hesap kimliklerinin okunduğu Claude Code yapılandırma dosyaları. */
   yapilandirmaDosyalari: string[]
+  /** Claude Desktop'ın ayar dosyası (arayüz dili `locale` burada); masaüstü uygulaması yoksa null. */
+  masaustuYapilandirmasi: string | null
+  /** Claude Code'un kullanıcı ayarları (`language`). */
+  kullaniciAyarlari: string
   zaman: number
 }
 let sabitler: Sabitler | undefined
@@ -202,12 +188,12 @@ async function sabitleriAl($: EngineInterface, simdi: number): Promise<Sabitler>
   const ozelKlasor = await $.env.get('CLAUDE_CONFIG_DIR')
   const claudeKlasoru = ozelKlasor || birlestir(ayrac, ev, '.claude')
   const yapilandirmaKlasoru = ozelKlasor || ev
-  let masaustuKlasoru: string | null = null
+  let masaustuUygulamasi: string | null = null
   if (windowsMu) {
     const appData = await $.env.get('APPDATA')
-    if (appData) masaustuKlasoru = birlestir(ayrac, appData, 'Claude', 'claude-code-sessions')
+    if (appData) masaustuUygulamasi = birlestir(ayrac, appData, 'Claude')
   } else if (macMi && ev) {
-    masaustuKlasoru = birlestir(ayrac, ev, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
+    masaustuUygulamasi = birlestir(ayrac, ev, 'Library', 'Application Support', 'Claude')
   }
   sabitler = {
     zaman: simdi,
@@ -215,7 +201,9 @@ async function sabitleriAl($: EngineInterface, simdi: number): Promise<Sabitler>
     macMi,
     ayrac,
     claudeKlasoru,
-    masaustuKlasoru,
+    masaustuKlasoru: masaustuUygulamasi ? birlestir(ayrac, masaustuUygulamasi, 'claude-code-sessions') : null,
+    masaustuYapilandirmasi: masaustuUygulamasi ? birlestir(ayrac, masaustuUygulamasi, 'config.json') : null,
+    kullaniciAyarlari: birlestir(ayrac, claudeKlasoru, 'settings.json'),
     projeKoku: projeKokunuBul(await $.session.root()),
     buOturumKimligi: await $.session.id(),
     yapilandirmaDosyalari: [
@@ -292,6 +280,8 @@ async function taramaAdimi($: EngineInterface): Promise<void> {
   try {
     const simdi = await $.clock.now()
     const sabit = await sabitleriAl($, simdi)
+    // Uygulamanın dili değiştiyse yazılar en geç TAZELIK_MS sonra yeni dile geçer.
+    await diliGuncelle($).catch(() => undefined)
     const ortam: TaramaOrtami = { ...sabit, canliPidler: await canliPidler($, sabit.windowsMu, simdi) }
     const okuyucu = okuyucuYap($, simdi, canliKayitKlasoru(ortam))
     if (!onbellek) onbellek = await onbellegiYukle($)
@@ -321,8 +311,8 @@ async function taramaAdimi($: EngineInterface): Promise<void> {
     const ilkTaramaYeniBitti = sonuc.kalanIs === 0 && eski.kalanIs > 0
     if (ilkTaramaYeniBitti || simdi - sonKayit >= KAYIT_ARALIGI_MS) await onbellegiKaydet($, simdi)
   } catch (hata) {
-    const metin = `Tarama yapılamadı: ${hataMetni(hata)}`
-    await update($, liste, eski => ({ ...eski, hatalar: [metin] })).catch(() => undefined)
+    const taramaHatasi: TaramaHatasi = { kod: 'tarama', konum: '', neden: hataMetni(hata) }
+    await update($, liste, eski => ({ ...eski, hatalar: [taramaHatasi] })).catch(() => undefined)
   } finally {
     taramaSuruyor = false
   }
@@ -342,12 +332,13 @@ function taramayiBaslat($: EngineInterface): void {
   void taramaAdimi($)
 }
 
-/** "Yenile": klasör listeleri, süreç listesi, yollar ve hesap kimlikleri baştan okunur. */
+/** "Yenile": klasör listeleri, süreç listesi, yollar, dil ve hesap kimlikleri baştan okunur. */
 function tazeTara($: EngineInterface): void {
   listeOnbellegi.clear()
   pidKaydi = undefined
   sabitler = undefined
   hesapBilgileri = undefined
+  dilKaydi = undefined
   taramayiBaslat($)
 }
 
@@ -356,6 +347,82 @@ async function taramayiDurdur($: EngineInterface): Promise<void> {
   zamanlayici = undefined
   await onbellegiKaydet($, await $.clock.now())
 }
+
+// ---------------------------------------------------------------- dil
+
+/** Seçili dilin yazıları; durumda tanınmayan bir değer kaldıysa İngilizce. */
+function metinlerOf(secili: Dil): Metinler {
+  return (METINLER[secili] as Metinler | undefined) ?? METINLER.en
+}
+
+async function metinleriAl($: EngineInterface): Promise<Metinler> {
+  return metinlerOf(await read($, dil).catch((): Dil => 'en'))
+}
+
+/** Son bulunan dil: TAZELIK_MS boyunca yeniden okunmaz (oturum başında, panel açılınca ve "Yenile"de okunur). */
+let dilKaydi: { zaman: number; dil: Dil } | undefined
+
+/** Ayar dosyasının tek bir üst düzey alanı; dosya yoksa ya da okunamazsa undefined. */
+async function ayarOku($: EngineInterface, yol: string | null, alan: string): Promise<string | undefined> {
+  if (!yol) return undefined
+  try {
+    return ayarAlani(await $.fs.read(yol), alan)
+  } catch {
+    return undefined
+  }
+}
+
+/** Claude Code'un `language` ayarı (kullanıcı, proje ve yerel ayarların birleşimi); okunamazsa undefined. */
+async function claudeCodeDili($: EngineInterface): Promise<string | undefined> {
+  try {
+    const satir = (await $.config.list()).find(s => s.key === 'language')
+    return typeof satir?.value === 'string' ? satir.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Claude'un arayüz dili, sırayla: Claude Desktop'ın dili (`config.json` → `locale`), Claude Code'un
+ * `language` ayarı, LC_ALL / LC_MESSAGES / LANG. Sözlükte olan ilki seçilir; hiçbiri yoksa İngilizce.
+ * Ayar dosyalarından yalnız bu alanlar alınır, gerisi tutulmaz.
+ */
+async function diliBul($: EngineInterface, sabit: Sabitler): Promise<Dil> {
+  const kaynaklar: (() => Promise<string | undefined>)[] = [
+    () => ayarOku($, sabit.masaustuYapilandirmasi, 'locale'),
+    () => claudeCodeDili($),
+    () => ayarOku($, sabit.kullaniciAyarlari, 'language'),
+    () => $.env.get('LC_ALL'),
+    () => $.env.get('LC_MESSAGES'),
+    () => $.env.get('LANG'),
+  ]
+  for (const kaynak of kaynaklar) {
+    const bulunan = dilKodu(await kaynak().catch(() => undefined))
+    if (bulunan) return bulunan
+  }
+  return 'en'
+}
+
+/**
+ * Dili bulur; değiştiyse duruma yazar (çizimler yeni dille yeniden çizilir) ve açık panelin başlığını
+ * değiştirir (aynı kimlikle açmak başlığı değiştirir). `zorla` değilse TAZELIK_MS içinde yeniden okunmaz.
+ */
+async function diliGuncelle($: EngineInterface, zorla = false): Promise<Metinler> {
+  const simdi = await $.clock.now()
+  let kayit = dilKaydi
+  if (zorla || !kayit || simdi - kayit.zaman >= TAZELIK_MS) {
+    kayit = { zaman: simdi, dil: await diliBul($, await sabitleriAl($, simdi)) }
+    dilKaydi = kayit
+  }
+  const yeni = kayit.dil
+  if ((await read($, dil)) !== yeni) {
+    await update($, dil, () => yeni)
+    if (await read($, acik)) await $.ui.open({ id: PANEL, title: metinlerOf(yeni).oturumlar }).catch(() => undefined)
+  }
+  return metinlerOf(yeni)
+}
+
+// ---------------------------------------------------------------- kalıcı değerler ve panel
 
 /** Elle işaretler ve hesap adları oturumlar arasında $.store'da tutulur; durum değerlerine yüklenir. */
 async function kaliciDegerleriYukle($: EngineInterface): Promise<void> {
@@ -384,22 +451,24 @@ async function panelKapandi($: EngineInterface): Promise<void> {
 
 /** Araç çubuğundaki düğme: yandaki Oturumlar panelini açar ya da kapatır. */
 async function paneliAcKapa($: EngineInterface): Promise<void> {
+  let m = await metinleriAl($)
   try {
     if (await read($, acik)) {
       await $.ui.close({ id: PANEL })
       await panelKapandi($)
       return
     }
-    const sonuc = await $.ui.open({ id: PANEL, title: PANEL_BASLIGI })
+    m = await diliGuncelle($, true)
+    const sonuc = await $.ui.open({ id: PANEL, title: m.oturumlar })
     if (!sonuc.isPlaced) {
-      $.ui.toast(`Oturumlar paneli açılamadı: ${sonuc.reason}`)
+      $.ui.toast(m.bildirim.panelAcilamadi(String(sonuc.reason)))
       return
     }
     await update($, acik, () => true)
     await kaliciDegerleriYukle($)
     taramayiBaslat($)
   } catch (hata) {
-    $.ui.toast(`Oturumlar paneli: ${hataMetni(hata)}`)
+    $.ui.toast(m.bildirim.panelHatasi(hataMetni(hata)))
   }
 }
 
@@ -424,7 +493,7 @@ async function cubuguKapatAc($: EngineInterface, kapali: boolean): Promise<void>
     await update($, kucuk, () => kapali)
     await $.store.set(KUCUK_ANAHTARI, kapali)
   } catch (hata) {
-    $.ui.toast(`Araç çubuğu: ${hataMetni(hata)}`)
+    $.ui.toast((await metinleriAl($)).bildirim.cubukHatasi(hataMetni(hata)))
   }
 }
 
@@ -444,7 +513,7 @@ async function durumuDegistir($: EngineInterface, o: OturumSatiri): Promise<void
     })
     await $.store.set(ISARET_ANAHTARI, await read($, isaretler))
   } catch (hata) {
-    $.ui.toast(`Durum değiştirilemedi: ${hataMetni(hata)}`)
+    $.ui.toast((await metinleriAl($)).bildirim.durumHatasi(hataMetni(hata)))
   }
 }
 
@@ -470,7 +539,7 @@ async function hesapAdiniKaydet($: EngineInterface, kimlik: string, ad: string):
     await update($, duzenlenenHesap, () => '')
     await $.store.set(AD_ANAHTARI, await read($, hesapAdlari))
   } catch (hata) {
-    $.ui.toast(`Hesap adı kaydedilemedi: ${hataMetni(hata)}`)
+    $.ui.toast((await metinleriAl($)).bildirim.adHatasi(hataMetni(hata)))
   }
 }
 
@@ -478,15 +547,16 @@ async function hesapAdiniKaydet($: EngineInterface, kimlik: string, ad: string):
  * Oturumu açar, tüm geçmişiyle:
  * - Bu hesabın masaüstü oturumu: uygulamada (claude:// bağlantısı).
  * - Başka hesabın masaüstü oturumu: yine Claude Desktop'ta, `claude --resume <kimlik> --desktop` ile.
- *   Uygulama aynı anda tek hesapla açık olduğundan oturum şu anki hesaba eklenir; asıl kayıt diğer
- *   hesapta kalır. Komut gerçek bir konsol ister (çıktısı yönlendirilirse çalışmaz): kısa süreli bir
+ *   Uygulama aynı anda tek hesapla açık olduğundan oturum şu anki hesaba eklenir; konuşma dosyası
+ *   ortaktır. Komut gerçek bir konsol ister (çıktısı yönlendirilirse çalışmaz): kısa süreli bir
  *   pencerede çalışır, iş bitince kapanır; hata olursa pencere açık kalıp nedenini gösterir.
  * - Terminal oturumu: yeni bir terminal penceresinde `claude --resume <kimlik>`.
  */
 async function oturumuAc($: EngineInterface, o: OturumSatiri, yuzey: RenderSurface): Promise<void> {
+  const m = await metinleriAl($)
   try {
     if (o.buOturum) {
-      $.ui.toast('Zaten bu oturumdasınız.')
+      $.ui.toast(m.bildirim.zatenBurada)
       return
     }
     const sabit = await sabitleriAl($, await $.clock.now())
@@ -497,7 +567,7 @@ async function oturumuAc($: EngineInterface, o: OturumSatiri, yuzey: RenderSurfa
       return
     }
     if (!CLI_KIMLIGI.test(o.cliKimligi)) {
-      $.ui.toast('Bu oturumun kimliği bulunamadı; açılamıyor.')
+      $.ui.toast(m.bildirim.kimlikYok)
       return
     }
     const klasorVar = o.calismaKlasoru !== '' && (await $.fs.exists(o.calismaKlasoru).catch(() => false))
@@ -507,7 +577,7 @@ async function oturumuAc($: EngineInterface, o: OturumSatiri, yuzey: RenderSurfa
     const komut = `claude --resume ${o.cliKimligi}${masaustundeMi ? ' --desktop' : ''}`
     if (!sabit.windowsMu) {
       await $.ui.copy({ text: `cd "${klasor}" && ${komut}`, surface: yuzey })
-      $.ui.toast(`Terminalde çalıştırmak için komut panoya kopyalandı: ${komut}`)
+      $.ui.toast(m.bildirim.panoya(komut))
       return
     }
     if (masaustundeMi) {
@@ -515,33 +585,29 @@ async function oturumuAc($: EngineInterface, o: OturumSatiri, yuzey: RenderSurfa
         cwd: klasor,
         timeoutMs: 15_000,
       })
-      $.ui.toast("Başka hesabın oturumu Claude Desktop'ta açılıyor; şu anki hesaba eklenecek.")
+      $.ui.toast(m.bildirim.digerHesapAciliyor)
       return
     }
     await $.process.run(['cmd.exe', '/c', 'start', 'Claude oturumu', 'cmd.exe', '/k', 'claude', '--resume', o.cliKimligi], {
       cwd: klasor,
       timeoutMs: 15_000,
     })
-    $.ui.toast(`Terminal oturumu yeni pencerede açılıyor: ${komut}`)
+    $.ui.toast(m.bildirim.terminalAciliyor(komut))
   } catch (hata) {
-    $.ui.toast(`Oturum açılamadı: ${hataMetni(hata)}`)
+    $.ui.toast(m.bildirim.acilamadi(hataMetni(hata)))
   }
 }
 
 // ---------------------------------------------------------------- yazı yardımcıları
 
-function goreceZaman(ms: number, simdi: number): string {
-  if (!ms) return ''
-  const dakika = Math.floor(Math.max(0, simdi - ms) / 60_000)
-  if (dakika < 1) return 'az önce'
-  if (dakika < 60) return `${dakika} dk önce`
-  const saat = Math.floor(dakika / 60)
-  if (saat < 24) return `${saat} sa önce`
-  const gun = Math.floor(saat / 24)
-  if (gun < 30) return `${gun} gün önce`
-  const ay = Math.floor(gun / 30)
-  if (ay < 12) return `${ay} ay önce`
-  return `${Math.floor(ay / 12)} yıl önce`
+/** Oturumun görünen adı: kayıttaki başlık; yoksa seçili dilde "Başlıksız oturum". */
+function basligi(o: OturumSatiri, m: Metinler): string {
+  return o.baslik || m.basliksiz
+}
+
+/** Durumun açıklaması: uygulamanın yazdığı özet; yoksa eklentinin nedeni seçili dilde. */
+function ayrintiYazisi(o: OturumSatiri, m: Metinler): string {
+  return o.ayrinti || (o.ayrintiKodu ? m.ayrinti[o.ayrintiKodu] : '')
 }
 
 /** Hesabın e-postası ya da adı yerelde bulunduysa o; bulunamadıysa boş. */
@@ -552,14 +618,14 @@ function bulunanKimlik(kimlik: string, bilgiler: Record<string, HesapBilgisi>): 
 
 /**
  * Hesabın görünen adı: yerelde bulunan e-posta ya da ad; bulunamazsa kullanıcının verdiği ad, o da
- * yoksa "Bu hesap" / "Diğer hesap …".
+ * yoksa "Bu hesap" / "Diğer hesap …" (seçili dilde).
  */
-function hesapAdi(o: OturumSatiri, adlar: Record<string, string>, bilgiler: Record<string, HesapBilgisi>): string {
+function hesapAdi(o: OturumSatiri, adlar: Record<string, string>, bilgiler: Record<string, HesapBilgisi>, m: Metinler): string {
   if (!o.hesapKimligi) return ''
   return (
     bulunanKimlik(o.hesapKimligi, bilgiler) ||
     adlar[o.hesapKimligi] ||
-    (o.buHesap ? 'Bu hesap' : `Diğer hesap ${o.hesapKimligi.slice(0, 6)}`)
+    (o.buHesap ? m.buHesap : m.digerHesap(o.hesapKimligi.slice(0, 6)))
   )
 }
 
@@ -570,43 +636,48 @@ function hesapRenkleri(oturumlar: readonly OturumSatiri[]): Map<string, string> 
 }
 
 /** Bir hesap kimliğinin görünen adı (satırdan bağımsız): ortak hesapları yazmak için. */
-function kimlikAdi(kimlik: string, adlar: Record<string, string>, bilgiler: Record<string, HesapBilgisi>): string {
-  return bulunanKimlik(kimlik, bilgiler) || adlar[kimlik] || `Diğer hesap ${kimlik.slice(0, 6)}`
+function kimlikAdi(kimlik: string, adlar: Record<string, string>, bilgiler: Record<string, HesapBilgisi>, m: Metinler): string {
+  return bulunanKimlik(kimlik, bilgiler) || adlar[kimlik] || m.digerHesap(kimlik.slice(0, 6))
 }
 
-function altYazi(s: Satir, simdi: number): string {
+function altYazi(s: Satir, simdi: number, m: Metinler): string {
   const o = s.o
-  const parcalar: string[] = [KAYNAK_ADI[o.kaynak]]
-  if (s.ortak.length > 0) parcalar.push(`ortak konuşma: ${s.ortak.join(', ')}`)
-  if (o.calismaYeri) parcalar.push(`worktree ${o.calismaYeri}`)
-  const zaman = goreceZaman(o.sonEtkinlik, simdi)
+  const parcalar: string[] = [m.kaynak[o.kaynak]]
+  if (s.ortak.length > 0) parcalar.push(m.ortakKonusma(s.ortak.join(', ')))
+  if (o.calismaYeri) parcalar.push(m.worktree(o.calismaYeri))
+  const zaman = goreceZaman(m, o.sonEtkinlik, simdi)
   if (zaman) parcalar.push(zaman)
-  if (o.buOturum) parcalar.push('bu oturum')
-  if (s.elle) parcalar.push('elle işaretlendi')
-  if (o.ayrinti) parcalar.push(o.ayrinti)
+  if (o.buOturum) parcalar.push(m.buOturum)
+  if (s.elle) parcalar.push(m.elleIsaretlendi)
+  const ayrinti = ayrintiYazisi(o, m)
+  if (ayrinti) parcalar.push(ayrinti)
   return parcalar.join(' · ')
 }
 
 /** Çizilecek satır: otomatik durumun üstüne elle işaret, hesap adı ve ortak hesapların adları. */
 type Satir = { o: OturumSatiri; etkin: OturumDurumu; elle: boolean; hesap: string; ortak: string[] }
 
-function aramaHedefi(s: Satir, bilgiler: Record<string, HesapBilgisi>): string {
+/** Aramanın baktığı metin: görünen yazılar seçili dilde; durum sözcükleri ayrıca İngilizce de. */
+function aramaHedefi(s: Satir, bilgiler: Record<string, HesapBilgisi>, m: Metinler): string {
   const bilgi = bilgiler[s.o.hesapKimligi]
+  const en = METINLER.en
   return [
-    s.o.baslik,
-    s.o.ayrinti,
-    KAYNAK_ADI[s.o.kaynak],
+    basligi(s.o, m),
+    ayrintiYazisi(s.o, m),
+    m.kaynak[s.o.kaynak],
     s.o.kaynak === 'masaustu' ? 'desktop' : 'cli',
     s.hesap,
     ...s.ortak,
-    s.ortak.length > 0 ? 'ortak konuşma' : '',
+    s.ortak.length > 0 ? m.ortakKonusma('') : '',
     bilgi?.eposta ?? '',
     bilgi?.ad ?? '',
-    s.o.buHesap ? 'bu hesap' : s.o.hesapKimligi ? 'diğer hesap' : '',
-    s.o.calismaYeri ? `worktree ${s.o.calismaYeri}` : '',
-    DURUM_SOZCUKLERI[s.etkin],
-    s.o.buOturum ? 'bu oturum' : '',
-    s.elle ? 'elle işaretli' : '',
+    s.o.buHesap ? m.buHesap : s.o.hesapKimligi ? m.digerHesap('') : '',
+    s.o.calismaYeri ? m.worktree(s.o.calismaYeri) : '',
+    m.durum[s.etkin],
+    m.durumSozcukleri[s.etkin],
+    m === en ? '' : `${en.durum[s.etkin]} ${en.durumSozcukleri[s.etkin]}`,
+    s.o.buOturum ? m.buOturum : '',
+    s.elle ? m.elleIsaretlendi : '',
   ].join(' ')
 }
 
@@ -618,15 +689,15 @@ function say(durumlar: readonly OturumDurumu[]): Sayilar {
   return sayilar
 }
 
-function ozetCumlesi(s: Sayilar): string {
-  return `${s.calisiyor} çalışıyor · ${s.bekliyor} tamamlanmadı · ${s.tamamlandi} tamamlandı`
+function ozetCumlesi(s: Sayilar, m: Metinler): string {
+  return m.ozet(s.calisiyor, s.bekliyor, s.tamamlandi)
 }
 
-function bosMesaji(veri: OturumListesi, sorgu: string, secili: OturumFiltresi): string {
-  if (veri.guncellendi === 0) return 'Oturumlar taranıyor…'
-  if (sorgu.trim()) return `"${sorgu.trim()}" için oturum bulunamadı.`
-  if (secili === 'tumu') return 'Bu projede açık oturum yok.'
-  return `Bu süzgeçte oturum yok (${FILTRELER.find(f => f.deger === secili)?.ad ?? ''}).`
+function bosMesaji(veri: OturumListesi, sorgu: string, secili: OturumFiltresi, m: Metinler): string {
+  if (veri.guncellendi === 0) return m.bosTaraniyor
+  if (sorgu.trim()) return m.bulunamadi(sorgu.trim())
+  if (secili === 'tumu') return m.acikOturumYok
+  return m.suzgecteYok(m.filtre[secili])
 }
 
 // ---------------------------------------------------------------- kancalar
@@ -635,10 +706,11 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const sonuc = await next(e)
     await kaliciDegerleriYukle($)
+    const m = await diliGuncelle($, true).catch(() => metinleriAl($))
     // Panel açıkken mod yeniden yüklendiyse: panel yeniden açılır (açıksa yerinde kalır), tarama sürer.
     // Açılamazsa düğme kapalı görünür; tek tıkla yeniden açılır.
     if (await read($, acik)) {
-      const acilis = await $.ui.open({ id: PANEL, title: PANEL_BASLIGI }).catch(() => undefined)
+      const acilis = await $.ui.open({ id: PANEL, title: m.oturumlar }).catch(() => undefined)
       if (acilis?.isPlaced) taramayiBaslat($)
       else await update($, acik, () => false)
     }
@@ -660,11 +732,19 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || (await read($, kucuk))) return next(e)
     const acikMi = await read($, acik)
+    const m = await metinleriAl($)
     if (e.surface === 'desktop' || e.surface === 'terminal') {
       const { Box, Client } = $.ui.resolve(e)
+      // Yazının tıklanınca sayıldığı genişlik: yazı + yanındaki boşluk (geniş Doğu Asya harfleri 2 sütun).
+      const yaziGenisligi = ekranGenisligi(m.oturumlar) + 3
       return (
         <Box flexDirection="row">
-          <Client key="cubuk" module="./cubuk-istemci.tsx" props={{ tur: 'bant', acik: acikMi }} flexGrow={1} />
+          <Client
+            key="cubuk"
+            module="./cubuk-istemci.tsx"
+            props={{ tur: 'bant', acik: acikMi, etiket: m.oturumlar, yaziGenisligi }}
+            flexGrow={1}
+          />
         </Box>
       )
     }
@@ -672,13 +752,13 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     return (
       <Box flexDirection="row" alignItems="center">
-        <Button key="oturumlar" plain label="Oturumlar" onPress={() => paneliAcKapa($)}>
+        <Button key="oturumlar" plain label={m.oturumlar} onPress={() => paneliAcKapa($)}>
           <Text size="caption" weight="semibold" color={acikMi ? 'claude' : undefined}>
-            Oturumlar
+            {m.oturumlar}
           </Text>
         </Button>
         <Box flexGrow={1} />
-        <Button key="cubuk-ok" plain label="Araç çubuğunu kapat" onPress={() => cubuguKapatAc($, true)}>
+        <Button key="cubuk-ok" plain label={m.cubuguKapat} onPress={() => cubuguKapatAc($, true)}>
           <Text size="caption" dimColor>
             ▾
           </Text>
@@ -716,8 +796,9 @@ export const register: Register = on => {
   // Yedek: çubuk kapalıyken sağ tık menüsünde "Oturumlar çubuğunu göster" (sağdaki ok görünmezse).
   on('ui.render', { component: 'ContextMenu' }, async ($, e, next) => {
     if (!(await read($, kucuk))) return next(e)
+    const m = await metinleriAl($)
     const { Button } = $.ui.resolve(e)
-    return <Button key="cubuk-goster" label="Oturumlar çubuğunu göster" onPress={() => cubuguKapatAc($, false)} />
+    return <Button key="cubuk-goster" label={m.cubuguGoster} onPress={() => cubuguKapatAc($, false)} />
   })
 
   // Yandaki Oturumlar paneli.
@@ -730,6 +811,7 @@ export const register: Register = on => {
     const elleIsaretler = await read($, isaretler)
     const adlar = await read($, hesapAdlari)
     const duzenlenen = await read($, duzenlenenHesap)
+    const m = await metinleriAl($)
     const simdi = await $.clock.now()
 
     const renkler = hesapRenkleri(veri.oturumlar)
@@ -739,8 +821,8 @@ export const register: Register = on => {
         o,
         etkin: isaret?.durum ?? o.durum,
         elle: isaret !== undefined,
-        hesap: hesapAdi(o, adlar, veri.hesaplar),
-        ortak: o.ortakHesaplar.map(k => kimlikAdi(k, adlar, veri.hesaplar)),
+        hesap: hesapAdi(o, adlar, veri.hesaplar, m),
+        ortak: o.ortakHesaplar.map(k => kimlikAdi(k, adlar, veri.hesaplar, m)),
       }
     })
     const toplam = say(satirlar.map(s => s.etkin))
@@ -748,21 +830,21 @@ export const register: Register = on => {
     if (e.props.placement === 'widget') {
       return (
         <Box flexDirection="column">
-          <Text bold>Oturumlar</Text>
-          <Text dimColor>{ozetCumlesi(toplam)}</Text>
+          <Text bold>{m.oturumlar}</Text>
+          <Text dimColor>{ozetCumlesi(toplam, m)}</Text>
         </Box>
       )
     }
 
-    const aramali = satirlar.filter(s => aramayaUyar(sorgu, aramaHedefi(s, veri.hesaplar)))
+    const aramali = satirlar.filter(s => aramayaUyar(sorgu, aramaHedefi(s, veri.hesaplar, m)))
     const aramaSayilari = say(aramali.map(s => s.etkin))
     const suzulmus = secili === 'tumu' ? aramali : aramali.filter(s => s.etkin === secili)
     const gorunen = suzulmus.slice(0, adet)
     const projeAdi = sonParca(veri.proje)
-    const altBilgi = veri.kalanIs > 0 ? `taranıyor… ${veri.kalanIs} kayıt kaldı` : ''
+    const altBilgi = veri.kalanIs > 0 ? m.taraniyor(veri.kalanIs) : ''
 
     const durumDugmesi = (s: Satir) => {
-      const etiket = `${DURUM_ADI[s.etkin]}${s.elle ? ' (elle)' : ''}`
+      const etiket = `${m.durum[s.etkin]}${s.elle ? ` ${m.elle}` : ''}`
       if (e.surface === 'terminal') {
         const glif = s.etkin === 'tamamlandi' ? '✔' : s.etkin === 'calisiyor' ? '↻' : '⌛'
         const renk = s.etkin === 'tamamlandi' ? 'success' : s.etkin === 'calisiyor' ? 'suggestion' : 'warning'
@@ -786,7 +868,7 @@ export const register: Register = on => {
     const hesapEtiketiAdi = (kimlik: string) =>
       bulunanKimlik(kimlik, veri.hesaplar) ||
       adlar[kimlik] ||
-      (kimlik === buHesapKimligi ? 'Bu hesap' : `Diğer hesap ${kimlik.slice(0, 6)}`)
+      (kimlik === buHesapKimligi ? m.buHesap : m.digerHesap(kimlik.slice(0, 6)))
     const hesapCipi = (kimlik: string) => {
       const renk = renkler.get(kimlik) ?? '#2563eb'
       const ad = hesapEtiketiAdi(kimlik)
@@ -805,37 +887,38 @@ export const register: Register = on => {
         </Button>
       )
     }
+    const [adOncesi, adSonrasi] = m.yeniAd
 
     return (
       <Box flexDirection="column" gap={1}>
         <Input
           key="arama"
           value={sorgu}
-          placeholder="Ara: başlık, durum, hesap, e-posta, worktree… (Türkçe harf ve sıra duyarsız)"
-          submitLabel="Ara"
+          placeholder={m.aramaIpucu}
+          submitLabel={m.ara}
           onInput={deger => aramaYaz($, deger)}
           onSubmit={deger => aramaYaz($, deger)}
         />
         <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
           <Text size="footnote" dimColor>
             {projeAdi ? `${projeAdi} · ` : ''}
-            {ozetCumlesi(toplam)}
+            {ozetCumlesi(toplam, m)}
             {altBilgi ? ` · ${altBilgi}` : ''}
           </Text>
-          <Button key="yenile" plain label="Yenile" onPress={() => tazeTara($)}>
+          <Button key="yenile" plain label={m.yenile} onPress={() => tazeTara($)}>
             <Text size="footnote" dimColor>
-              ↻ Yenile
+              {`↻ ${m.yenile}`}
             </Text>
           </Button>
         </Box>
         <Box flexDirection="row" gap={1} flexWrap="wrap">
           {FILTRELER.map(f => (
             <Button
-              key={`filtre-${f.deger}`}
-              label={`${f.ad} ${aramaSayilari[f.deger]}`}
-              variant={secili === f.deger ? 'primary' : 'secondary'}
+              key={`filtre-${f}`}
+              label={`${m.filtre[f]} ${aramaSayilari[f]}`}
+              variant={secili === f ? 'primary' : 'secondary'}
               onPress={async () => {
-                await update($, filtre, () => f.deger)
+                await update($, filtre, () => f)
                 await update($, gosterilen, () => SAYFA)
               }}
             />
@@ -844,27 +927,28 @@ export const register: Register = on => {
         {renkler.size > 0 && (
           <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
             <Text size="caption" dimColor>
-              Hesaplar:
+              {m.hesaplar}
             </Text>
             {[...renkler.keys()].map(kimlik => hesapCipi(kimlik))}
           </Box>
         )}
         {duzenlenen !== '' && (
           <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
+            {adOncesi !== '' && <Text size="footnote">{adOncesi}</Text>}
             <Text size="footnote" weight="semibold" color={renkler.get(duzenlenen) ?? '#2563eb'}>
               {hesapEtiketiAdi(duzenlenen)}
             </Text>
-            <Text size="footnote">için yeni ad (boş bırakılırsa varsayılan ad görünür):</Text>
+            <Text size="footnote">{adSonrasi}</Text>
             <Input
               key="hesap-adi"
               value={adlar[duzenlenen] ?? ''}
-              placeholder="Ör. İş hesabı"
-              submitLabel="Kaydet"
+              placeholder={m.adOrnegi}
+              submitLabel={m.kaydet}
               onSubmit={deger => hesapAdiniKaydet($, duzenlenen, deger)}
             />
-            <Button key="hesap-adi-vazgec" plain label="Vazgeç" onPress={() => update($, duzenlenenHesap, () => '')}>
+            <Button key="hesap-adi-vazgec" plain label={m.vazgec} onPress={() => update($, duzenlenenHesap, () => '')}>
               <Text size="footnote" dimColor>
-                Vazgeç
+                {m.vazgec}
               </Text>
             </Button>
           </Box>
@@ -872,13 +956,13 @@ export const register: Register = on => {
         {/* Parametre adı `h` olmamalı: JSX fabrikası h'yi gölgeler. */}
         {veri.hatalar.map(hata => (
           <Text color="error" size="footnote">
-            {hata}
+            {m.hata[hata.kod](hata.konum, hata.neden)}
           </Text>
         ))}
         <Box flexDirection="column" gap={1}>
           {gorunen.length === 0 ? (
             <Text dimColor size="footnote">
-              {bosMesaji(veri, sorgu, secili)}
+              {bosMesaji(veri, sorgu, secili, m)}
             </Text>
           ) : (
             gorunen.map(s => (
@@ -886,10 +970,10 @@ export const register: Register = on => {
                 {durumDugmesi(s)}
                 {/* Satırın (simge dışında) tamamı tek kart düğme: nereye tıklanırsa oturum açılır. */}
                 <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-                  <Button key={`ac-${s.o.anahtar}`} plain label={s.o.baslik} onPress={press => oturumuAc($, s.o, press.surface)}>
+                  <Button key={`ac-${s.o.anahtar}`} plain label={basligi(s.o, m)} onPress={press => oturumuAc($, s.o, press.surface)}>
                     <Box flexDirection="column">
                       <Text size="heading" weight={s.o.buOturum ? 'bold' : 'semibold'} wrap="truncate-end" maxLines={1}>
-                        {s.o.baslik}
+                        {basligi(s.o, m)}
                       </Text>
                       <Box flexDirection="row" gap={1}>
                         {s.hesap !== '' && (
@@ -898,7 +982,7 @@ export const register: Register = on => {
                           </Text>
                         )}
                         <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>
-                          {altYazi(s, simdi)}
+                          {altYazi(s, simdi, m)}
                         </Text>
                       </Box>
                     </Box>
@@ -912,10 +996,10 @@ export const register: Register = on => {
           <Button
             key="daha-fazla"
             plain
-            label={`Daha fazla göster (${gorunen.length}/${suzulmus.length})`}
+            label={m.dahaFazla(gorunen.length, suzulmus.length)}
             onPress={() => update($, gosterilen, n => n + SAYFA)}
           >
-            <Text size="footnote">{`Daha fazla göster (${gorunen.length}/${suzulmus.length})`}</Text>
+            <Text size="footnote">{m.dahaFazla(gorunen.length, suzulmus.length)}</Text>
           </Button>
         )}
       </Box>

@@ -15,16 +15,58 @@ export type HesapBilgisi = { eposta: string; ad: string }
 /** Kullanıcının simgeye tıklayarak verdiği durum: otomatik durumun yerine geçer. */
 export type DurumIsareti = { durum: OturumDurumu; zaman: number }
 
+/** Eklentinin sabit yazılarının dili (bkz. hooks/metinler.ts). */
+export type Dil = 'en' | 'tr' | 'de' | 'fr' | 'es' | 'it' | 'pt' | 'nl' | 'ru' | 'uk' | 'ja' | 'ko' | 'zh-Hans' | 'zh-Hant' | 'hi' | 'id'
+
+/**
+ * Durumun eklentinin kendi koyduğu nedeni; çizilirken seçili dile çevrilir. Boş: neden yok ya da
+ * uygulamanın kendi yazdığı açıklama (`ayrinti`) var.
+ */
+export type AyrintiKodu =
+  | ''
+  | 'calisiyor'
+  | 'onay-bekliyor'
+  | 'gonderilmemis-mesaj'
+  | 'tur-yarida'
+  | 'inceleme-bekliyor'
+  | 'sizi-bekliyor'
+  | 'hata'
+  | 'kesildi'
+  | 'ozet-yok'
+  | 'durum-yok'
+  | 'soru-sordu'
+  | 'sinira-takildi'
+  | 'kullanici-durdurdu'
+  | 'yanitsiz'
+  | 'mesaj-yok'
+  | 'acik-bekliyor'
+
+/** Okunamayan yerin türü; çizilirken seçili dile çevrilir. */
+export type HataKodu =
+  | 'canli-okunamadi'
+  | 'masaustu-okunamadi'
+  | 'hesap-okunamadi'
+  | 'kurulus-okunamadi'
+  | 'terminal-okunamadi'
+  | 'transkript-okunamadi'
+  | 'tarama'
+
+/** Taramada okunamayan klasör ya da dosya: tür, yer ve sistemin verdiği neden (çevrilmez). */
+export type TaramaHatasi = { kod: HataKodu; konum: string; neden: string }
+
 /** Listedeki bir satır. */
 export type OturumSatiri = {
   /** 'm:<masaüstü kimliği>' ya da 't:<terminal oturum kimliği>' */
   anahtar: string
   kaynak: OturumKaynagi
+  /** Oturumun adı (veri, çevrilmez); boşsa "Başlıksız oturum" seçili dilde yazılır. */
   baslik: string
   /** Kayıtlardan çıkan (otomatik) durum; elle işaret ayrıca tutulur. */
   durum: OturumDurumu
-  /** Kısa açıklama: uygulamanın tur özeti, beklenen adım ya da durma nedeni. */
+  /** Uygulamanın yazdığı kısa açıklama (tur özeti ya da beklenen adım; veri, çevrilmez). */
   ayrinti: string
+  /** `ayrinti` boşsa gösterilen, eklentinin koyduğu neden. */
+  ayrintiKodu: AyrintiKodu
   /** Hesabın tam kimliği; bilinmiyorsa boş. */
   hesapKimligi: string
   /** Bu oturumun (araç çubuğunun çalıştığı oturumun) hesabı mı. */
@@ -55,8 +97,8 @@ export type OturumListesi = {
   guncellendi: number
   /** İlk taramada okunmayı bekleyen kayıt sayısı. */
   kalanIs: number
-  /** Okunamayan klasör ya da dosyaların kısa açıklaması. */
-  hatalar: string[]
+  /** Okunamayan klasör ya da dosyalar. */
+  hatalar: TaramaHatasi[]
   /** Hesap kimliği → yerelde bulunan e-posta ve ad. */
   hesaplar: Record<string, HesapBilgisi>
 }
@@ -78,6 +120,8 @@ declare module 'claude-code' {
       duzenlenenHesap: string
       /** Araç çubuğu küçültülmüş mü (yalnız sağdaki ok görünür). $.store'da da tutulur. */
       kucuk: boolean
+      /** Sabit yazıların dili: Claude'un arayüz dilinden (oturum başında, panel açılınca ve taramada). */
+      dil: Dil
     }
   }
 }

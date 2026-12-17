@@ -7,8 +7,11 @@
 // Dosya erişimi dışarıdan verilir (eklentide $.fs, denemede Node): burada yalnız ayrıştırma ve
 // birleştirme var; Node ya da DOM kullanılmaz. Okumalar artımlıdır: değişmeyen dosya (aynı boyut ve
 // değişim zamanı) önbellekten gelir.
+//
+// Kullanıcıya görünen sabit yazı üretilmez: durum nedenleri ve hatalar kod olarak döner, çizim onları
+// seçili dile çevirir (bkz. ./metinler.ts). Başlık ve uygulamanın yazdığı özet veridir, olduğu gibi kalır.
 
-import type { HesapBilgisi, OturumDurumu, OturumKaynagi, OturumSatiri } from '../types'
+import type { AyrintiKodu, HesapBilgisi, OturumDurumu, OturumKaynagi, OturumSatiri, TaramaHatasi } from '../types'
 
 export type DosyaGirdisi = {
   ad: string
@@ -74,7 +77,8 @@ export type TranskriptOzeti = {
   hesap: string
   /** Yalnız terminal oturumlarında dolu. */
   durum: OturumDurumu | ''
-  ayrinti: string
+  /** Durumun nedeni (kod). */
+  ayrinti: AyrintiKodu
   mesajVar: boolean
 }
 
@@ -106,13 +110,14 @@ export type TaramaSonucu = {
   oturumlar: OturumSatiri[]
   /** Bütçe yetmediği için bu turda okunamayan dosya sayısı. */
   kalanIs: number
-  hatalar: string[]
+  hatalar: TaramaHatasi[]
   onbellekDegisti: boolean
   /** Çalışan oturum kayıtlarından biri süreç listesinde yok: liste eski olabilir, yenilenmeli. */
   bilinmeyenPid: boolean
 }
 
-export const ONBELLEK_SURUMU = 3
+/** 4: transkript özetindeki durum nedeni Türkçe yazı yerine kod. */
+export const ONBELLEK_SURUMU = 4
 
 /** Arşivlenmiş kayıttan okunan baş: cliSessionId ve lastActivityAt ilk alanlardandır. */
 const ARSIV_BAS_UZUNLUGU = 4096
@@ -566,7 +571,7 @@ export function transkriptBasiniCoz(
 export function transkriptSonunuCoz(
   metin: string,
   bastanMi: boolean,
-): { durum: OturumDurumu; ayrinti: string; baslik: string; sonIstem: string; klasor: string; mesajVar: boolean } {
+): { durum: OturumDurumu; ayrinti: AyrintiKodu; baslik: string; sonIstem: string; klasor: string; mesajVar: boolean } {
   const satirlar = satirlariCoz(metin, !bastanMi, false)
   let baslik = ''
   let sonIstem = ''
@@ -576,7 +581,7 @@ export function transkriptSonunuCoz(
     if (satir.type === 'last-prompt') sonIstem = metinDegeri(satir.lastPrompt).trim().replace(/\s+/g, ' ').slice(0, 120) || sonIstem
     klasor = metinDegeri(satir.cwd) || klasor
   }
-  const sonuc = (durum: OturumDurumu, ayrinti: string, mesajVar = true) => ({ durum, ayrinti, baslik, sonIstem, klasor, mesajVar })
+  const sonuc = (durum: OturumDurumu, ayrinti: AyrintiKodu, mesajVar = true) => ({ durum, ayrinti, baslik, sonIstem, klasor, mesajVar })
   for (let i = satirlar.length - 1; i >= 0; i--) {
     const satir = satirlar[i]
     if (!satir || satir.isSidechain === true) continue
@@ -584,19 +589,19 @@ export function transkriptSonunuCoz(
       const neden = metinDegeri(satir.message?.stop_reason)
       if (neden === 'end_turn' || neden === 'stop_sequence') {
         const yanit = sonMetin(satir.message?.content).trim()
-        return /[?？]\s*$/.test(yanit) ? sonuc('bekliyor', 'Soru sordu, yanıt bekliyor') : sonuc('tamamlandi', '')
+        return /[?？]\s*$/.test(yanit) ? sonuc('bekliyor', 'soru-sordu') : sonuc('tamamlandi', '')
       }
-      if (neden === 'max_tokens') return sonuc('bekliyor', 'Yanıt sınıra takıldı')
-      return sonuc('bekliyor', 'Tur yarıda kaldı')
+      if (neden === 'max_tokens') return sonuc('bekliyor', 'sinira-takildi')
+      return sonuc('bekliyor', 'tur-yarida')
     }
     if (satir.type === 'user' && satir.isMeta !== true) {
       const icerik = satir.message?.content
-      if (/\[Request interrupted by user/.test(istemMetni(icerik))) return sonuc('bekliyor', 'Kullanıcı durdurdu')
-      if (aracSonucuMu(icerik)) return sonuc('bekliyor', 'Tur yarıda kaldı')
-      if (gercekIstemMi(satir)) return sonuc('bekliyor', 'Son mesaj yanıtsız')
+      if (/\[Request interrupted by user/.test(istemMetni(icerik))) return sonuc('bekliyor', 'kullanici-durdurdu')
+      if (aracSonucuMu(icerik)) return sonuc('bekliyor', 'tur-yarida')
+      if (gercekIstemMi(satir)) return sonuc('bekliyor', 'yanitsiz')
     }
   }
-  return sonuc('bekliyor', 'Mesaj yok', false)
+  return sonuc('bekliyor', 'mesaj-yok', false)
 }
 
 /**
@@ -675,32 +680,31 @@ async function transkriptiOku(
 
 // ---------------------------------------------------------------- durum kararları
 
-function masaustuDurumu(
-  k: MasaustuOzeti,
-  canli: CanliKayit | undefined,
-  bekleyenGirdi: boolean,
-): { durum: OturumDurumu; ayrinti: string } {
-  if (canli?.durum === 'busy') return { durum: 'calisiyor', ayrinti: 'Şu an çalışıyor' }
-  if (canli?.durum === 'waiting') return { durum: 'bekliyor', ayrinti: 'Onay ya da yanıt bekliyor' }
-  if (bekleyenGirdi) return { durum: 'bekliyor', ayrinti: 'Gönderilmemiş bir mesaj var' }
-  if (!canli && k.turAcik) return { durum: 'bekliyor', ayrinti: 'Tur yarıda kaldı' }
-  if (k.ozetGuncel && k.kategori === 'completed') return { durum: 'tamamlandi', ayrinti: k.ozetAyrinti }
-  if (k.ozetGuncel && k.kategori === 'review_ready') {
-    return { durum: 'bekliyor', ayrinti: k.gereken || k.ozetAyrinti || 'İncelemenizi bekliyor' }
-  }
-  if (k.ozetGuncel && k.kategori === 'blocked') {
-    return { durum: 'bekliyor', ayrinti: k.gereken || k.ozetAyrinti || 'Sizi bekliyor' }
-  }
-  if (k.hata) return { durum: 'bekliyor', ayrinti: 'Hata ile durdu' }
-  if (k.kesik) return { durum: 'bekliyor', ayrinti: 'Yarıda kesildi' }
-  if (k.ozetGuncel) return { durum: 'bekliyor', ayrinti: k.gereken || k.ozetAyrinti }
-  return { durum: 'bekliyor', ayrinti: k.kategori ? 'Son turun özeti henüz yok' : 'Durum bilgisi yok' }
+/** Durum ve nedeni: `ayrinti` uygulamanın yazdığı açıklama (veri), `kod` eklentinin koyduğu neden. */
+type DurumKarari = { durum: OturumDurumu; ayrinti: string; kod: AyrintiKodu }
+
+function karar(durum: OturumDurumu, kod: AyrintiKodu, ayrinti = ''): DurumKarari {
+  return { durum, ayrinti, kod: ayrinti ? '' : kod }
 }
 
-function terminalDurumu(t: TranskriptOzeti, canli: CanliKayit | undefined): { durum: OturumDurumu; ayrinti: string } {
-  if (canli?.durum === 'busy') return { durum: 'calisiyor', ayrinti: 'Şu an çalışıyor' }
-  if (canli?.durum === 'waiting') return { durum: 'bekliyor', ayrinti: 'Onay ya da yanıt bekliyor' }
-  return { durum: t.durum || 'bekliyor', ayrinti: t.ayrinti }
+function masaustuDurumu(k: MasaustuOzeti, canli: CanliKayit | undefined, bekleyenGirdi: boolean): DurumKarari {
+  if (canli?.durum === 'busy') return karar('calisiyor', 'calisiyor')
+  if (canli?.durum === 'waiting') return karar('bekliyor', 'onay-bekliyor')
+  if (bekleyenGirdi) return karar('bekliyor', 'gonderilmemis-mesaj')
+  if (!canli && k.turAcik) return karar('bekliyor', 'tur-yarida')
+  if (k.ozetGuncel && k.kategori === 'completed') return karar('tamamlandi', '', k.ozetAyrinti)
+  if (k.ozetGuncel && k.kategori === 'review_ready') return karar('bekliyor', 'inceleme-bekliyor', k.gereken || k.ozetAyrinti)
+  if (k.ozetGuncel && k.kategori === 'blocked') return karar('bekliyor', 'sizi-bekliyor', k.gereken || k.ozetAyrinti)
+  if (k.hata) return karar('bekliyor', 'hata')
+  if (k.kesik) return karar('bekliyor', 'kesildi')
+  if (k.ozetGuncel) return karar('bekliyor', '', k.gereken || k.ozetAyrinti)
+  return karar('bekliyor', k.kategori ? 'ozet-yok' : 'durum-yok')
+}
+
+function terminalDurumu(t: TranskriptOzeti, canli: CanliKayit | undefined): DurumKarari {
+  if (canli?.durum === 'busy') return karar('calisiyor', 'calisiyor')
+  if (canli?.durum === 'waiting') return karar('bekliyor', 'onay-bekliyor')
+  return karar(t.durum || 'bekliyor', t.ayrinti)
 }
 
 function hataMetni(hata: unknown): string {
@@ -724,7 +728,7 @@ export async function tara(
   okumaButcesi: number,
 ): Promise<TaramaSonucu> {
   const { ayrac } = ortam
-  const hatalar: string[] = []
+  const hatalar: TaramaHatasi[] = []
   const isler: Is[] = []
   let degisti = false
 
@@ -745,7 +749,7 @@ export async function tara(
       }
     }
   } catch (hata) {
-    hatalar.push(`Çalışan oturum kayıtları okunamadı (${oturumKlasoru}): ${hataMetni(hata)}`)
+    hatalar.push({ kod: 'canli-okunamadi', konum: oturumKlasoru, neden: hataMetni(hata) })
   }
   const canliMasaustu = new Map<string, CanliKayit>()
   const canliOturum = new Map<string, CanliKayit>()
@@ -762,7 +766,7 @@ export async function tara(
     try {
       hesaplar = await okuyucu.listele(ortam.masaustuKlasoru)
     } catch (hata) {
-      hatalar.push(`Masaüstü oturum kayıtları okunamadı (${ortam.masaustuKlasoru}): ${hataMetni(hata)}`)
+      hatalar.push({ kod: 'masaustu-okunamadi', konum: ortam.masaustuKlasoru, neden: hataMetni(hata) })
     }
     for (const hesap of hesaplar) {
       if (hesap.tur !== 'klasor') continue
@@ -771,7 +775,7 @@ export async function tara(
       try {
         orglar = await okuyucu.listele(hesapYolu)
       } catch (hata) {
-        hatalar.push(`Hesap klasörü okunamadı (${hesap.ad}): ${hataMetni(hata)}`)
+        hatalar.push({ kod: 'hesap-okunamadi', konum: hesap.ad, neden: hataMetni(hata) })
         continue
       }
       for (const org of orglar) {
@@ -781,7 +785,7 @@ export async function tara(
         try {
           dosyalar = await okuyucu.listele(orgYolu)
         } catch (hata) {
-          hatalar.push(`Kuruluş klasörü okunamadı (${hesap.ad}/${org.ad}): ${hataMetni(hata)}`)
+          hatalar.push({ kod: 'kurulus-okunamadi', konum: `${hesap.ad}/${org.ad}`, neden: hataMetni(hata) })
           continue
         }
         const onek = `${hesap.ad}/${org.ad}/`
@@ -905,7 +909,7 @@ export async function tara(
   try {
     projeKlasorleri = await okuyucu.listele(projelerKlasoru)
   } catch (hata) {
-    hatalar.push(`Terminal oturumları okunamadı (${projelerKlasoru}): ${hataMetni(hata)}`)
+    hatalar.push({ kod: 'terminal-okunamadi', konum: projelerKlasoru, neden: hataMetni(hata) })
   }
   for (const pk of projeKlasorleri) {
     if (pk.tur !== 'klasor') continue
@@ -916,7 +920,7 @@ export async function tara(
     try {
       dosyalar = await okuyucu.listele(pkYolu)
     } catch (hata) {
-      hatalar.push(`Transkript klasörü okunamadı (${pk.ad}): ${hataMetni(hata)}`)
+      hatalar.push({ kod: 'transkript-okunamadi', konum: pk.ad, neden: hataMetni(hata) })
       continue
     }
     const onek = `${pk.ad}/`
@@ -990,13 +994,14 @@ export async function tara(
     if (k.sonCli) masaustuClileri.add(k.sonCli)
     if (k.arsiv || !projeIcinde(k.klasor, kok)) continue
     const canli = canliMasaustu.get(k.id)
-    const { durum, ayrinti } = masaustuDurumu(k, canli, bekleyenGirdi.has(k.id))
+    const { durum, ayrinti, kod } = masaustuDurumu(k, canli, bekleyenGirdi.has(k.id))
     satirlar.push({
       anahtar: `m:${k.id}`,
       kaynak: 'masaustu',
-      baslik: k.baslik || canli?.ad || 'Başlıksız oturum',
+      baslik: k.baslik || canli?.ad || '',
       durum,
       ayrinti,
+      ayrintiKodu: kod,
       hesapKimligi: hesap,
       buHesap: buHesap !== '' && hesap === buHesap,
       masaustuKimligi: k.id,
@@ -1030,13 +1035,14 @@ export async function tara(
     const canli = canliOturum.get(id)
     if (!canli && !t.mesajVar) continue
     gorulenTerminal.add(id)
-    const { durum, ayrinti } = terminalDurumu(t, canli)
+    const { durum, ayrinti, kod } = terminalDurumu(t, canli)
     satirlar.push({
       anahtar: `t:${id}`,
       kaynak: t.giris === 'claude-vscode' ? 'vscode' : 'terminal',
-      baslik: canli?.ad || t.baslik || t.sonIstem || t.ilkIstem || 'Başlıksız oturum',
+      baslik: canli?.ad || t.baslik || t.sonIstem || t.ilkIstem || '',
       durum,
       ayrinti,
+      ayrintiKodu: kod,
       hesapKimligi: t.hesap,
       buHesap: t.hesap !== '' && t.hesap === buHesap,
       masaustuKimligi: '',
@@ -1057,9 +1063,10 @@ export async function tara(
     satirlar.push({
       anahtar: `t:${k.oturum}`,
       kaynak,
-      baslik: k.ad || 'Başlıksız oturum',
+      baslik: k.ad,
       durum: k.durum === 'busy' ? 'calisiyor' : 'bekliyor',
-      ayrinti: k.durum === 'busy' ? 'Şu an çalışıyor' : k.durum === 'waiting' ? 'Onay ya da yanıt bekliyor' : 'Açık, mesaj bekliyor',
+      ayrinti: '',
+      ayrintiKodu: k.durum === 'busy' ? 'calisiyor' : k.durum === 'waiting' ? 'onay-bekliyor' : 'acik-bekliyor',
       hesapKimligi: '',
       buHesap: false,
       masaustuKimligi: '',
@@ -1115,9 +1122,10 @@ export function konusmayaGoreBirlestir(
     const durumKaynagi = grup.find(s => s.durum === 'calisiyor') ?? enYeni
     sonuc.push({
       ...hedef,
-      baslik: enYeni.baslik,
+      baslik: enYeni.baslik || grup.find(s => s.baslik !== '')?.baslik || '',
       durum: durumKaynagi.durum,
       ayrinti: durumKaynagi.ayrinti,
+      ayrintiKodu: durumKaynagi.ayrintiKodu,
       sonEtkinlik: Math.max(...grup.map(s => s.sonEtkinlik)),
       buOturum: grup.some(s => s.buOturum),
       ortakHesaplar: [...new Set(grup.map(s => s.hesapKimligi).filter(h => h !== '' && h !== hedef.hesapKimligi))],

@@ -4,7 +4,11 @@ A Claude Code plugin (a "mod") that adds a small toolbar above the prompt box in
 tab and in Claude Code in the terminal. Its **Oturumlar** (Sessions) button opens a side panel listing
 the current project's desktop and terminal sessions, including those of other accounts signed in on
 this computer, with their status (running / not finished / finished), a search box, and click-to-open.
-The interface is in Turkish. Unofficial community plugin; not made or endorsed by Anthropic.
+Its labels follow Claude's own UI language (Claude Desktop's language setting, then Claude Code's
+`language` setting, then `LC_ALL` / `LC_MESSAGES` / `LANG`, else English); 16 languages are included,
+of which only Turkish and English are reviewed (corrections go in `hooks/metinler.ts`). Session titles and
+the app's own turn summaries are data and are not translated. Unofficial community plugin; not made or
+endorsed by Anthropic.
 
 ---
 
@@ -42,7 +46,7 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 - **Sağdaki ▾**: çubuğu tamamen kapatır; istem kutusunun sağında yalnız **▴** kalır, ona tıklayınca çubuk
   geri gelir. Ok görünmezse (dar pencere) sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir.
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree; Türkçe harf, büyük-küçük
-  harf ve sözcük sırası fark etmez.
+  harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır.
 - **Durum simgeleri**: dönen simge = çalışıyor, kum saati = tamamlanmadı, yeşil tik = tamamlandı.
   Simgeye tıklamak durumu elle değiştirir; otomatik duruma gelince elle işaret kalkar.
 - **Oturuma tıklamak** (satırın simge dışındaki her yeri) açar: bu hesabın masaüstü oturumu Claude
@@ -56,6 +60,20 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 Tamamlandı yalnız uygulamanın kendi tur özeti "tamamlandı" diyorsa gösterilir; bu özet olmayan eski
 oturumlar "tamamlanmadı" görünür. Arşivlenen oturumlar listelenmez.
 
+## Dil
+
+Sabit yazılar (çubuk, düğmeler, süzgeçler, durum adları, açıklamalar, bildirimler) Claude'un arayüz
+dilinde görünür. Dil sırayla şuradan alınır: Claude Desktop'ın dil ayarı; yoksa Claude Code'un `language`
+ayarı; o da yoksa `LC_ALL` / `LC_MESSAGES` / `LANG`. Hiçbiri aşağıdaki dillerden değilse İngilizce.
+Oturum adları ve uygulamanın yazdığı tur özetleri veridir, çevrilmez.
+
+Diller: Türkçe, İngilizce, Almanca, Fransızca, İspanyolca, İtalyanca, Portekizce, Felemenkçe, Rusça,
+Ukraynaca, Japonca, Korece, Çince (basitleştirilmiş ve geleneksel), Hintçe, Endonezce. Türkçe ve
+İngilizce dışındaki çeviriler gözden geçirilmedi; düzeltme ya da yeni dil `hooks/metinler.ts`'e eklenir.
+
+Uygulamanın dili değişince yazılar yeni oturumda, panel açılınca, **Yenile**'de ya da panel açıkken en
+geç 30 saniyede yeni dile geçer.
+
 ## Ne okur, ne çalıştırır
 
 Her şey bu bilgisayarda kalır; mod ağa hiçbir şey göndermez.
@@ -63,6 +81,9 @@ Her şey bu bilgisayarda kalır; mod ağa hiçbir şey göndermez.
 - Okur: `%APPDATA%\Claude\claude-code-sessions\` (tüm hesapların masaüstü oturum kayıtları),
   `~/.claude/sessions/` (çalışan oturumlar), `~/.claude/projects/<proje>/*.jsonl` (terminal oturumları),
   `~/.claude.json`, `~/.claude.json.backup` ve `~/.claude/backups/` (yalnız hesapların e-posta ve adı).
+- Dil için okur: `%APPDATA%\Claude\config.json` (yalnız arayüz dili `locale`), Claude Code'un `language`
+  ayarı ve `~/.claude/settings.json` (yalnız `language`), `LC_ALL`, `LC_MESSAGES`, `LANG`. Bu dosyaların
+  başka hiçbir alanı tutulmaz.
 - Çalıştırır: `tasklist` (hangi oturumun çalıştığını anlamak için), `rundll32 url.dll,FileProtocolHandler`
   (`claude://` bağlantısını açmak için), `cmd /c start … claude --resume …` (oturumu açmak için).
 - Elle verilen durumlar, hesap adları ve tarama önbelleği modun kendi deposunda (`$.store`) tutulur.
