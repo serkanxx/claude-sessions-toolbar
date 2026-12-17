@@ -77,7 +77,7 @@ import {
 import type { Metinler } from './metinler'
 
 /** Eklentinin sürümü (plugin.json'dakiyle aynı): panelin altında görünür, hangi kopyanın çalıştığı belli olsun. */
-const SURUM = '0.4.3'
+const SURUM = '0.4.4'
 const PANEL = 'oturumlar'
 const KOMUT = 'oturumlar'
 /** Bir seferde gösterilen satır. */
@@ -130,6 +130,8 @@ const kucuk = atom({ plugin: 'arac-cubugu', key: 'kucuk' } as const, false)
 const dil = atom({ plugin: 'arac-cubugu', key: 'dil' } as const, 'en' as Dil)
 const notlar = atom({ plugin: 'arac-cubugu', key: 'notlar' } as const, {} as Record<string, OturumNotu>)
 const gizlenenler = atom({ plugin: 'arac-cubugu', key: 'gizlenenler' } as const, {} as Record<string, number>)
+/** Durum satırının yazısı ("Oturumlar: 2 çalışıyor"); çubuk kapalıyken masaüstünde ▴ düğmesinin adı. */
+const durumMetni = atom({ plugin: 'arac-cubugu', key: 'durumMetni' } as const, '')
 /** "Tamamlananları gizle" anahtarı (kalıcı): açıkken tamamlananlar ve elle gizlenenler listede yok. */
 const tamamlananGizle = atom({ plugin: 'arac-cubugu', key: 'tamamlananGizle' } as const, false)
 const duzenlenenNot = atom({ plugin: 'arac-cubugu', key: 'duzenlenenNot' } as const, '')
@@ -173,8 +175,6 @@ const VURGU = '#D77757'
 /** Düğme ve çip zeminleri: yarı saydam, açık ve koyu temada okunur (çerçevesiz: çerçeve yükseklik ekliyor). */
 const DUGME_ZEMIN = 'rgba(127,127,127,0.13)'
 const DUGME_UZERINDE = 'rgba(127,127,127,0.24)'
-const DUGME_ACIK = 'rgba(215,119,87,0.16)'
-const DUGME_ACIK_UZERINDE = 'rgba(215,119,87,0.28)'
 
 /** Liste simgesi (üç çizgi): çubuktaki "Oturumlar" düğmesinin başında. */
 function listeSvg(renk: string): string {
@@ -711,9 +711,13 @@ async function durumSatiriniGuncelle($: EngineInterface, simdi: number): Promise
     ozet.cakisma > 0 ? m.durumSatiri.cakisma(ozet.cakisma) : '',
   ].filter(Boolean)
   const metin = parcalar.length > 0 ? `${m.oturumlar}: ${parcalar.join(' · ')}` : undefined
-  if (metin === sonDurumSatiri) return
-  sonDurumSatiri = metin
-  $.ui.status(metin)
+  if ((metin ?? '') !== (await read($, durumMetni))) await update($, durumMetni, () => metin ?? '')
+  // Çubuk kapalıyken yazı masaüstünde tıklanabilir ▴ düğmesinin adında (SessionMode): uygulamanın kendi durum
+  // satırı tıklanmıyor, ikisi birden de yazılmasın.
+  const gosterilen = (await read($, kucuk)) ? undefined : metin
+  if (gosterilen === sonDurumSatiri) return
+  sonDurumSatiri = gosterilen
+  $.ui.status(gosterilen)
 }
 
 /** Çubuktaki sayacın parçaları: "↻2", "⌛3", "⚠1" (sıfırlar yazılmaz). */
@@ -919,6 +923,7 @@ async function cubuguKapatAc($: EngineInterface, kapali: boolean): Promise<void>
   try {
     await update($, kucuk, () => kapali)
     await $.store.set(KUCUK_ANAHTARI, kapali)
+    await durumSatiriniGuncelle($, await $.clock.now())
   } catch (hata) {
     $.ui.toast((await metinleriAl($)).bildirim.cubukHatasi(hataMetni(hata)))
   }
@@ -1245,11 +1250,12 @@ export const register: Register = on => {
             gap="xs"
             paddingX="sm"
             paddingY={0}
-            backgroundColor={acikMi ? DUGME_ACIK : DUGME_ZEMIN}
-            hover={{ backgroundColor: acikMi ? DUGME_ACIK_UZERINDE : DUGME_UZERINDE }}
+            backgroundColor={DUGME_ZEMIN}
+            hover={{ backgroundColor: DUGME_UZERINDE }}
           >
-            <Svg source={listeSvg(acikMi ? VURGU : '#9a9a9a')} alt="≡" width={12} height={12} />
-            <Text size="caption" weight="semibold" color={acikMi ? 'claude' : undefined}>
+            {/* Turuncu zemin ve yazı yok (kullanıcı isteği): yazı temanın rengi (açıkta siyah); durum anahtarda. */}
+            <Svg source={listeSvg('#8a8a8a')} alt="≡" width={12} height={12} />
+            <Text size="caption" weight="semibold">
               {m.oturumlar}
             </Text>
             {ozet.calisan > 0 && (
@@ -1284,15 +1290,18 @@ export const register: Register = on => {
   // yanında) yalnız ▴; basınca çubuk geri gelir. Bant hiç çizilmez.
   // TUZAK (canlıda görüldü, 17 Ara): bu satırda uygulama düğmenin İÇİNİ çizmiyor, yalnız adını (label) soluk etiket
   // olarak yazıyor → ad "▴"; renk için düz (plain) değil uygulamanın vurgulu birincil düğmesi.
+  // Durum yazısı ("Oturumlar: 2 çalışıyor") da bu düğmenin adında: yazının neresine basılırsa çubuk açılır.
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     if (e.surface !== 'desktop' || !(await read($, kucuk))) return next(e)
     const { Box, Button } = $.ui.resolve(e)
+    const metin = await read($, durumMetni)
+    const ad = metin ? `▴ ${metin}` : '▴'
     const uygulamanin = await next(e)
     return (
       <Box flexDirection="row" alignItems="center" gap="sm">
         {uygulamanin}
-        <Button key="cubuk-ac" variant="primary" label="▴" onPress={() => cubuguKapatAc($, false)}>
-          ▴
+        <Button key="cubuk-ac" variant="primary" label={ad} onPress={() => cubuguKapatAc($, false)}>
+          {ad}
         </Button>
       </Box>
     )
@@ -1677,6 +1686,20 @@ export const register: Register = on => {
               onSubmit={deger => aramaYaz($, deger)}
             />
           </Box>
+          {/* Yazı varken kutunun hemen sonunda ✕: basınca arama silinir. */}
+          {sorgu !== '' && (
+            <Button key="arama-temizle" plain label={m.aramayiTemizle} onPress={() => aramaYaz($, '')}>
+              {masaustu ? (
+                <Box key="arama-temizle-kutu" paddingX="xs" paddingY={0} hover={{ backgroundColor: DUGME_UZERINDE }}>
+                  <Text size="caption" dimColor>
+                    ✕
+                  </Text>
+                </Box>
+              ) : (
+                <Text dimColor>✕</Text>
+              )}
+            </Button>
+          )}
           <Button key="yenile" plain label={m.yenile} onPress={() => tazeTara($)}>
             <Text size="caption" dimColor>
               ↻

@@ -164,6 +164,7 @@ declare module 'claude-code' {
       gizlenenler: Record<string, number>
       /** Gizlenenler listede (soluk) gösterilsin mi. */
       tamamlananGizle: boolean
+      durumMetni: string
       /** Not düzenlenen satırın anahtarı; düzenleme yoksa boş. */
       duzenlenenNot: string
       /** Gruplama; $.store'da da tutulur. */

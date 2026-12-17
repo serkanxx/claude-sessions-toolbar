@@ -45,17 +45,19 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 
 - **Oturumlar** düğmesi ve içindeki **sayaç** (↻ çalışan, ⌛ son 7 günde etkinliği olan tamamlanmayan,
   ⚠ takılan): yandaki paneli açar / kapatır. Masaüstünde tek, alçak bir hap düğmedir; üzerine gelince
-  koyulaşır, panel açıkken vurgu renginde olur. Düğmenin içindeki **aç-kapa anahtarı** panelin durumunu
+  koyulaşır, yazısı temanın renginde (açık temada siyah). Düğmenin içindeki **aç-kapa anahtarı** panelin durumunu
   gösterir (topuz kayarak yer değiştirir). Terminalde aynı satır yazıyla çizilir; basınca yazı ters renk
   olur. `/oturumlar` komutu da paneli açar / kapatır (çubuk kapalıysa onu da geri getirir). Paneldeki
   süzgeç tüm sayıyı gösterir.
-- **Sağdaki ▾**: çubuğu tamamen kapatır (bant hiç çizilmez); yalnız renkli **▴** kalır: masaüstünde istem
-  kutusunun altındaki satırın sağında, terminalde istem kutusunun sağında. Ona tıklayınca çubuk geri gelir.
+- **Sağdaki ▾**: çubuğu tamamen kapatır (bant hiç çizilmez). Masaüstünde istem kutusunun altındaki satırda **▴** ve
+  durum yazısı (ör. `▴ Oturumlar: 2 çalışıyor`) tek düğme olur, neresine tıklanırsa çubuk geri gelir;
+  terminalde istem kutusunun sağında renkli **▴** kalır.
   Ok görünmezse sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir ya da `/oturumlar` yazılır.
 - Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.2`).
 
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
-  büyük-küçük harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır.
+  büyük-küçük harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır. Yazı varken
+  kutunun sonundaki **✕** aramayı siler.
 - **Süzgeç çipleri** (Tümü / Çalışan / Tamamlanmayan / Tamamlanan) ve **gruplama**: Tarih (Bugün, Dün,
   Bu hafta…), Worktree, Hesap ya da Yok. Grup başlığına tıklamak grubu kapatır / açar.
 - **Durum simgeleri**: dönen simge = çalışıyor, kum saati = tamamlanmadı, yeşil tik = tamamlandı, kırmızı
