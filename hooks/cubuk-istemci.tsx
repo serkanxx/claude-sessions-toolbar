@@ -1,10 +1,11 @@
 // Araç çubuğunun yüzey modülü (Client): düğme yerine tek satırlık yazı çizer, tıklamayı konumundan ayırt
 // edip eklentiye bildirir. Düğmelerin kendi iç boşluğu olmadığından çubuk olabildiğince alçak kalır.
 //
-// - tur "bant": solda "Oturumlar" (paneli açar/kapatır), en sağda ▾ (çubuğu tamamen kapatır).
+// - tur "bant": solda "Oturumlar" ve sayaç (↻ çalışan, ⌛ tamamlanmayan, ⚠ takılan; paneli açar/kapatır),
+//   en sağda ▾ (çubuğu tamamen kapatır).
 // - tur "ok": çubuk kapalıyken istem kutusunun sağındaki boşlukta duran ▴ (çubuğu yeniden açar).
 //
-// Yazı ve tıklanınca sayıldığı genişlik eklentiden gelir: Claude'un arayüz dilindedir (bkz. ./metinler.ts).
+// Yazı, sayaç ve tıklanınca sayıldığı genişlik eklentiden gelir: Claude'un arayüz dilindedir (bkz. ./metinler.ts).
 
 import type { ClientModule } from 'claude-code'
 
@@ -13,8 +14,10 @@ type Ozellikler = {
   acik?: boolean
   /** Soldaki yazı (seçili dilde). */
   etiket?: string
-  /** Yazının tıklanınca sayıldığı sütun sayısı (bandın sol ucundan). */
+  /** Yazının ve sayacın tıklanınca sayıldığı sütun sayısı (bandın sol ucundan). */
   yaziGenisligi?: number
+  /** Sayaç: sıfırlar çizilmez. */
+  sayac?: { calisan: number; bekleyen: number; takilan: number }
 }
 
 /** Sağdaki okun tıklanınca sayıldığı sütun sayısı (bandın sağ ucundan). */
@@ -35,11 +38,19 @@ const CubukIstemci: ClientModule<Ozellikler> = (ozellikler, yuzey) => {
     else if (olay.x < (ozellikler.yaziGenisligi ?? VARSAYILAN_YAZI_GENISLIGI)) yuzey.post({ eylem: 'panel' })
   })
   if (ozellikler.tur === 'ok') return <Text dimColor>▴</Text>
+  const sayac = ozellikler.sayac
   return (
     <Box flexDirection="row">
       <Text bold color={ozellikler.acik ? 'claude' : undefined}>
         {ozellikler.etiket ?? 'Sessions'}
       </Text>
+      {sayac !== undefined && sayac.calisan > 0 && <Text color="suggestion">{`  ↻${sayac.calisan}`}</Text>}
+      {sayac !== undefined && sayac.bekleyen > 0 && <Text color="warning">{`  ⌛${sayac.bekleyen}`}</Text>}
+      {sayac !== undefined && sayac.takilan > 0 && (
+        <Text color="error" bold>
+          {`  ⚠${sayac.takilan}`}
+        </Text>
+      )}
       <Box flexGrow={1} />
       <Text dimColor>▾</Text>
     </Box>

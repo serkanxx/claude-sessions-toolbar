@@ -1,45 +1,67 @@
-// Araç çubuğu: istem kutusunun üstünde bir satır. Solda "Oturumlar" yandaki paneli açar/kapatır, en sağda
-// ▾ çubuğu kapatır. Panelde en üstte arama kutusu, altında seçili projenin masaüstü ve terminal
-// oturumları (başka hesaplarınkiler dahil): çalışıyor = dönen simge, tamamlanmadı = kum saati,
-// tamamlandı = yeşil tik.
+// Araç çubuğu: istem kutusunun üstünde bir satır. Solda "Oturumlar" ve sayaç (↻ çalışan, ⌛ tamamlanmayan,
+// ⚠ takılan) yandaki paneli açar/kapatır; en sağda ▾ çubuğu kapatır. Panelde arama, süzgeç, gruplama ve
+// seçili projenin masaüstü ve terminal oturumları (başka hesaplarınkiler dahil).
 //
-// - Satıra tıklamak oturumu açar: masaüstü oturumları (başka hesabınkiler dahil) Claude
-//   Desktop'ta, terminal oturumları terminalde `claude --resume` ile.
-// - Durum simgesine tıklamak durumu elle değiştirir (tamamlandı → tamamlanmadı → çalışıyor → …);
-//   otomatik duruma gelince elle işaret kalkar.
-// - Hesabın e-postası ya da adı yerelde bulunursa o yazar ve tıklanamaz. Bulunamazsa "Bu hesap" /
-//   "Diğer hesap …" yazar; ona çift tıklamak ad verir, ad o hesabın tüm satırlarında görünür.
-// - Sabit yazılar (düğmeler, durum adları, bildirimler) Claude'un arayüz dilindedir (bkz. ./metinler.ts);
-//   oturum adları ve uygulamanın yazdığı özetler çevrilmez.
+// - Satıra tıklamak oturumu açar: masaüstü oturumları (başka hesabınkiler dahil) Claude Desktop'ta,
+//   terminal oturumları terminalde `claude --resume` ile.
+// - Durum simgesine tıklamak durumu elle değiştirir; satırın sağındaki 📌 sabitler, ✎ not / #etiket
+//   ekler, ⊘ listeden gizler (yeni etkinlik olunca satır geri gelir).
+// - Takılan oturum (10 dk'dan uzun onay bekleyen ya da turu yarıda kalan) kırmızı işaretlenir; aynı
+//   dosyayı değiştiren açık oturumlar uyarı satırı alır (commit'lenmemiş dosyalar).
+// - Terminal oturumu bitince ya da onay isteyince bildirim (masaüstü oturumlarını uygulama kendisi
+//   bildirir); durum satırında sayım; `/oturumlar` paneli açar/kapatır.
+// - Sabit yazılar Claude'un arayüz dilindedir (bkz. ./metinler.ts); oturum adları ve özetler çevrilmez.
 //
-// Tarama panel açıkken arka planda, adım adım yapılır (bkz. ./cekirdek.ts); çizim yalnız $.state okur.
+// Tarama oturum boyunca arka planda adım adım yapılır (panel açıkken sık, kapalıyken seyrek; bkz.
+// ./cekirdek.ts). Liste hesabı panel, sayaç ve durum satırı için ortaktır (bkz. ./gorunum.ts).
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderSurface, Timer } from 'claude-code'
 
 import type {
+  BildirimModu,
   Dil,
   DurumIsareti,
+  GrupModu,
   HesapBilgisi,
   OturumDurumu,
   OturumFiltresi,
   OturumListesi,
+  OturumNotu,
   OturumSatiri,
   TaramaHatasi,
 } from '../types'
 import {
-  aramayaUyar,
   birlestir,
   bosOnbellek,
+  cakismalariBul,
+  canliKaydiCoz,
   canliKayitKlasoru,
+  dosyaAnahtari,
   hesapBilgileriniOku,
+  kirliDosyalariCoz,
+  kopyaKoku,
   ONBELLEK_SURUMU,
   pidleriCoz,
+  projeIcinde,
   projeKokunuBul,
   sonParca,
   tara,
+  terminalKaydiMi,
 } from './cekirdek'
-import type { DosyaGirdisi, Onbellek, Okuyucu, TaramaOrtami } from './cekirdek'
+import type { CanliKayit, DosyaGirdisi, Onbellek, Okuyucu, TaramaOrtami } from './cekirdek'
+import {
+  gorunumuKur,
+  grupKapaliAnahtari,
+  notParcalari,
+  ozetSay,
+  SABIT_GRUP,
+  satirDegeri,
+  satirlariHazirla,
+  takilmaBaslangici,
+  TEK_GRUP,
+} from './gorunum'
+import type { GorunumSatiri, Ozet } from './gorunum'
 import {
   ayarAlani,
   dilKodu,
@@ -48,32 +70,50 @@ import {
   masaustuOtomatikDili,
   METINLER,
   sistemDilleriniCoz,
+  sureMetni,
 } from './metinler'
 import type { Metinler } from './metinler'
 
 const PANEL = 'oturumlar'
+const KOMUT = 'oturumlar'
 /** Bir seferde gösterilen satır. */
 const SAYFA = 30
-/** İlk tarama bitince yenileme aralığı. */
+/** Panel açıkken tarama aralığı. */
 const YENILEME_MS = 4000
+/** Panel kapalıyken tarama aralığı (sayaç, durum satırı, takılma, çakışma için). */
+const KAPALI_YENILEME_MS = 20_000
 /** İlk tarama sürerken adımlar arası bekleme. */
 const DEVAM_MS = 50
+/** Çalışan oturum kayıtlarının izlenme aralığı (bildirimler ve hızlı yenileme). */
+const IZLEME_MS = 3000
 /** Bir adımda en çok kaç dosya okuması. */
 const OKUMA_BUTCESI = 60
 const ONBELLEK_ANAHTARI = 'oturum-onbellegi'
 const ISARET_ANAHTARI = 'durum-isaretleri'
 const AD_ANAHTARI = 'hesap-adlari'
 const KUCUK_ANAHTARI = 'cubuk-kucuk'
+const NOT_ANAHTARI = 'oturum-notlari'
+const GIZLI_ANAHTARI = 'gizlenenler'
+const GRUP_ANAHTARI = 'grup-modu'
+const BILDIRIM_ANAHTARI = 'bildirim-modu'
+/** Oturumlar arası: hangi bildirimi hangi oturum gönderdi (yalnız biri gönderir). */
+const OLAY_ANAHTARI = 'bildirim-olaylari'
+/** Bildirim sesi (PCM WAV, < 1 MiB): eklentinin kendi dosyası. */
+const SES_DOSYASI = 'sesler/bildirim.wav'
 /** $.store sınırı 4 MiB; önbellek bunu aşarsa yalnız bellekte tutulur. */
-const ONBELLEK_AZAMI = 3_500_000
+const ONBELLEK_AZAMI = 3_400_000
 /** İki basış bu süreden yakınsa çift tıklama sayılır (arayüzde çift tıklama olayı yok). */
 const CIFT_TIK_MS = 600
+/** `git status` sonucu bu süre önbellekte kalır. */
+const KIRLI_TAZELIK_MS = 60_000
+/** Masaüstünde çalışmayan oturum bildirimi bu kadar bekleyip sahiplenir: önce masaüstündeki oturumlar alsın. */
+const TERMINAL_BEKLEME_MS = 6000
 
 const BOS_LISTE: OturumListesi = { proje: '', oturumlar: [], guncellendi: 0, kalanIs: 0, hatalar: [], hesaplar: {} }
 
 // Alanları değişirse etiketi değiştir: yeniden yüklemeden sonra eski biçimdeki değer okunmaz.
-// liste-4: durum nedeni ve hatalar yazı yerine kod.
-const liste = atom({ plugin: 'arac-cubugu', key: 'liste' } as const, BOS_LISTE, { shape: 'liste-4' })
+// liste-5: canlılık, bekleme zamanı, düzenlenen dosyalar ve çakışmalar.
+const liste = atom({ plugin: 'arac-cubugu', key: 'liste' } as const, BOS_LISTE, { shape: 'liste-5' })
 const filtre = atom({ plugin: 'arac-cubugu', key: 'filtre' } as const, 'tumu' as OturumFiltresi)
 const gosterilen = atom({ plugin: 'arac-cubugu', key: 'gosterilen' } as const, SAYFA)
 const acik = atom({ plugin: 'arac-cubugu', key: 'acik' } as const, false)
@@ -83,6 +123,13 @@ const hesapAdlari = atom({ plugin: 'arac-cubugu', key: 'hesapAdlari' } as const,
 const duzenlenenHesap = atom({ plugin: 'arac-cubugu', key: 'duzenlenenHesap' } as const, '')
 const kucuk = atom({ plugin: 'arac-cubugu', key: 'kucuk' } as const, false)
 const dil = atom({ plugin: 'arac-cubugu', key: 'dil' } as const, 'en' as Dil)
+const notlar = atom({ plugin: 'arac-cubugu', key: 'notlar' } as const, {} as Record<string, OturumNotu>)
+const gizlenenler = atom({ plugin: 'arac-cubugu', key: 'gizlenenler' } as const, {} as Record<string, number>)
+const gizlenenleriGoster = atom({ plugin: 'arac-cubugu', key: 'gizlenenleriGoster' } as const, false)
+const duzenlenenNot = atom({ plugin: 'arac-cubugu', key: 'duzenlenenNot' } as const, '')
+const grupModu = atom({ plugin: 'arac-cubugu', key: 'grupModu' } as const, 'tarih' as GrupModu)
+const kapaliGruplar = atom({ plugin: 'arac-cubugu', key: 'kapaliGruplar' } as const, [] as string[])
+const bildirimModu = atom({ plugin: 'arac-cubugu', key: 'bildirimModu' } as const, 'sesli' as BildirimModu)
 
 // ---------------------------------------------------------------- simgeler
 
@@ -107,6 +154,14 @@ const DONEN_SVG =
   '<animateTransform attributeName="transform" type="rotate" from="0 8 8" to="360 8 8" dur="0.8s" repeatCount="indefinite"/>' +
   '</path></svg>'
 
+/** Takılan oturum: kırmızı daire içinde ünlem. */
+const TAKILDI_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">' +
+  '<circle cx="8" cy="8" r="7.5" fill="#dc2626"/>' +
+  '<path d="M8 4.2v4.8" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round"/>' +
+  '<circle cx="8" cy="11.6" r="1.1" fill="#ffffff"/>' +
+  '</svg>'
+
 const DURUM_SVG: Record<OturumDurumu, string> = {
   calisiyor: DONEN_SVG,
   bekliyor: KUM_SAATI_SVG,
@@ -114,6 +169,9 @@ const DURUM_SVG: Record<OturumDurumu, string> = {
 }
 
 const FILTRELER: OturumFiltresi[] = ['tumu', 'calisiyor', 'bekliyor', 'tamamlandi']
+const GRUP_MODLARI: GrupModu[] = ['yok', 'tarih', 'worktree', 'hesap']
+const BILDIRIM_SIRASI: BildirimModu[] = ['sesli', 'sessiz', 'kapali']
+const BILDIRIM_SIMGESI: Record<BildirimModu, string> = { sesli: '🔔', sessiz: '🔔', kapali: '🔕' }
 
 /** Simgeye her tıklamada durum bu sırayla ilerler. */
 const DURUM_SIRASI: OturumDurumu[] = ['tamamlandi', 'bekliyor', 'calisiyor']
@@ -124,6 +182,38 @@ const HESAP_RENKLERI = ['#2563eb', '#ea580c', '#9333ea', '#16a34a', '#db2777', '
 const MASAUSTU_KIMLIGI = /^local_[0-9a-f-]{36}$/i
 const CLI_KIMLIGI = /^[0-9a-f-]{36}$/i
 
+// ---------------------------------------------------------------- genel yardımcılar
+
+function hataMetni(hata: unknown): string {
+  const metin = hata instanceof Error ? hata.message : String(hata)
+  return metin.length > 200 ? `${metin.slice(0, 197)}…` : metin
+}
+
+/** Düz nesne mi (depodan okunan değeri doğrulamak için). */
+function nesneMi(deger: unknown): deger is Record<string, unknown> {
+  return deger !== null && typeof deger === 'object' && !Array.isArray(deger)
+}
+
+/**
+ * $.store'daki bir haritayı sürümlü güncelle: oturumlar arası kilitle okunur, değiştirilir, yazılır; araya
+ * başka oturumun yazması girerse yeniden denenir. Paralel oturumlar birbirinin değişikliğini silmez.
+ */
+async function depoGuncelle<T extends object>(
+  $: EngineInterface,
+  anahtar: string,
+  degistir: (eski: T) => T,
+  bos: T,
+): Promise<T> {
+  for (let deneme = 0; deneme < 6; deneme++) {
+    const kayit = (await $.store.get(anahtar, { isVersioned: true })) as { value?: unknown; version: number }
+    const eski = nesneMi(kayit.value) ? (kayit.value as T) : bos
+    const yeni = degistir(eski)
+    const sonuc = await $.store.set(anahtar, yeni as never, { ifVersion: kayit.version })
+    if (sonuc.isSet) return yeni
+  }
+  throw new Error('depo meşgul')
+}
+
 // ---------------------------------------------------------------- tarama döngüsü
 
 let onbellek: Onbellek | undefined
@@ -132,11 +222,6 @@ let taramaSuruyor = false
 let onbellekKirli = false
 let sonKayit = 0
 let hesapBilgileri: Record<string, HesapBilgisi> | undefined
-
-function hataMetni(hata: unknown): string {
-  const metin = hata instanceof Error ? hata.message : String(hata)
-  return metin.length > 200 ? `${metin.slice(0, 197)}…` : metin
-}
 
 /**
  * Klasör listeleri bu süre önbellekte kalır (çalışan oturum klasörü hariç: o her adımda taze).
@@ -170,7 +255,7 @@ function okuyucuYap($: EngineInterface, simdi: number, tazeKlasor: string): Okuy
 }
 
 /** Oturum boyunca değişmeyen yollar ve kimlikler (TAZELIK_MS boyunca yeniden sorulmaz). */
-type Sabitler = Omit<TaramaOrtami, 'canliPidler'> & {
+type Sabitler = Omit<TaramaOrtami, 'canliPidler' | 'simdi'> & {
   windowsMu: boolean
   macMi: boolean
   /** Hesap kimliklerinin okunduğu Claude Code yapılandırma dosyaları. */
@@ -246,7 +331,15 @@ async function canliPidler($: EngineInterface, windowsMu: boolean, simdi: number
 async function onbellegiYukle($: EngineInterface): Promise<Onbellek> {
   try {
     const deger = (await $.store.get(ONBELLEK_ANAHTARI)) as Partial<Onbellek> | undefined
-    if (deger && deger.surum === ONBELLEK_SURUMU && deger.masaustu && deger.transkript && deger.arsiv && deger.arsivCli) {
+    if (
+      deger &&
+      deger.surum === ONBELLEK_SURUMU &&
+      deger.masaustu &&
+      deger.transkript &&
+      deger.arsiv &&
+      deger.arsivCli &&
+      deger.duzenleme
+    ) {
       return deger as Onbellek
     }
   } catch {
@@ -254,9 +347,6 @@ async function onbellegiYukle($: EngineInterface): Promise<Onbellek> {
   }
   return bosOnbellek()
 }
-
-/** Önbellek ilk tarama bitince, akordiyon kapanınca ve arada en çok dakikada bir kaydedilir. */
-const KAYIT_ARALIGI_MS = 60_000
 
 async function onbellegiKaydet($: EngineInterface, simdi: number): Promise<void> {
   if (!onbellek || !onbellekKirli) return
@@ -280,17 +370,63 @@ function ayniIcerik(a: OturumListesi, b: OturumListesi): boolean {
   )
 }
 
+/** Kök → `git status`'a göre commit'lenmemiş dosyalar; null: bilinmiyor (git yok ya da hata). */
+const kirliKaydi = new Map<string, { zaman: number; dosyalar: Set<string> | null }>()
+
+async function kirliDosyalar($: EngineInterface, kok: string, simdi: number): Promise<Set<string> | null> {
+  const eski = kirliKaydi.get(kok)
+  if (eski && simdi - eski.zaman < KIRLI_TAZELIK_MS) return eski.dosyalar
+  let dosyalar: Set<string> | null = null
+  try {
+    const sonuc = await $.process.run(['git', '-C', kok, 'status', '--porcelain=v1', '-z'], { timeoutMs: 15_000 })
+    if (sonuc.exitCode === 0) dosyalar = kirliDosyalariCoz(sonuc.stdout, kok)
+  } catch {
+    dosyalar = null
+  }
+  kirliKaydi.set(kok, { zaman: simdi, dosyalar })
+  return dosyalar
+}
+
+/**
+ * Aynı dosyayı değiştiren açık oturumlar: yalnız dosya hâlâ commit'lenmemişse (git bilinmiyorsa her durumda)
+ * çakışma sayılır. Satırlara `cakismalar` olarak eklenir.
+ */
+async function cakismalariEkle(
+  $: EngineInterface,
+  oturumlar: OturumSatiri[],
+  projeKoku: string,
+  simdi: number,
+): Promise<OturumSatiri[]> {
+  const adaylar = cakismalariBul(oturumlar, projeKoku)
+  if (adaylar.size === 0) return oturumlar
+  const kirliler = new Map<string, Set<string> | null>()
+  for (const cakismalar of adaylar.values()) {
+    for (const c of cakismalar) {
+      const kok = kopyaKoku(c.dosya, projeKoku)
+      if (!kirliler.has(kok)) kirliler.set(kok, await kirliDosyalar($, kok, simdi))
+    }
+  }
+  return oturumlar.map(o => {
+    const cakismalar = (adaylar.get(o.anahtar) ?? []).filter(c => {
+      const kirli = kirliler.get(kopyaKoku(c.dosya, projeKoku))
+      return !kirli || kirli.has(dosyaAnahtari(c.dosya))
+    })
+    return cakismalar.length > 0 ? { ...o, cakismalar } : o
+  })
+}
+
 async function taramaAdimi($: EngineInterface): Promise<void> {
   if (taramaSuruyor) return
   taramaSuruyor = true
   zamanlayici = undefined
-  let bekle = YENILEME_MS
+  let bekle = KAPALI_YENILEME_MS
+  const acikMi = await read($, acik).catch(() => false)
   try {
     const simdi = await $.clock.now()
     const sabit = await sabitleriAl($, simdi)
     // Uygulamanın dili değiştiyse yazılar en geç TAZELIK_MS sonra yeni dile geçer.
     await diliGuncelle($).catch(() => undefined)
-    const ortam: TaramaOrtami = { ...sabit, canliPidler: await canliPidler($, sabit.windowsMu, simdi) }
+    const ortam: TaramaOrtami = { ...sabit, simdi, canliPidler: await canliPidler($, sabit.windowsMu, simdi) }
     const okuyucu = okuyucuYap($, simdi, canliKayitKlasoru(ortam))
     if (!onbellek) onbellek = await onbellegiYukle($)
     if (!hesapBilgileri) {
@@ -306,7 +442,7 @@ async function taramaAdimi($: EngineInterface): Promise<void> {
     if (sonuc.bilinmeyenPid) pidYenilensin = true
     const yeni: OturumListesi = {
       proje: ortam.projeKoku,
-      oturumlar: sonuc.oturumlar,
+      oturumlar: await cakismalariEkle($, sonuc.oturumlar, ortam.projeKoku, simdi),
       guncellendi: simdi,
       kalanIs: sonuc.kalanIs,
       hatalar: sonuc.hatalar,
@@ -315,34 +451,48 @@ async function taramaAdimi($: EngineInterface): Promise<void> {
     const eski = await read($, liste)
     // Göreli zamanlar ("5 dk önce") eskimesin diye içerik aynı olsa da dakikada bir yazılır.
     if (!ayniIcerik(eski, yeni) || simdi - eski.guncellendi > 60_000) await update($, liste, () => yeni)
-    if (sonuc.kalanIs > 0) bekle = DEVAM_MS
+    bekle = sonuc.kalanIs > 0 ? DEVAM_MS : acikMi ? YENILEME_MS : KAPALI_YENILEME_MS
     const ilkTaramaYeniBitti = sonuc.kalanIs === 0 && eski.kalanIs > 0
-    if (ilkTaramaYeniBitti || simdi - sonKayit >= KAYIT_ARALIGI_MS) await onbellegiKaydet($, simdi)
+    // Kapalıyken önbellek seyrek kaydedilir: her açık oturum aynı depoya yazar.
+    const kayitAraligi = acikMi ? 60_000 : 5 * 60_000
+    if (ilkTaramaYeniBitti || simdi - sonKayit >= kayitAraligi) await onbellegiKaydet($, simdi)
+    await durumSatiriniGuncelle($, simdi)
   } catch (hata) {
     const taramaHatasi: TaramaHatasi = { kod: 'tarama', konum: '', neden: hataMetni(hata) }
     await update($, liste, eski => ({ ...eski, hatalar: [taramaHatasi] })).catch(() => undefined)
   } finally {
     taramaSuruyor = false
   }
-  if (await read($, acik).catch(() => false)) {
-    // Beklerken "Yenile" yeni bir zamanlayıcı kurmuş olabilir: ikisi birden çalışmasın.
-    ;(zamanlayici as Timer | undefined)?.cancel()
-    zamanlayici = $.clock.after(bekle, () => {
-      void taramaAdimi($)
-    })
+  // Tarama sürerken yenileme istendiyse hemen bir adım daha.
+  if (yenidenTara) {
+    yenidenTara = false
+    bekle = DEVAM_MS
   }
+  // Beklerken "Yenile" ya da izleyici yeni bir zamanlayıcı kurmuş olabilir: ikisi birden çalışmasın.
+  ;(zamanlayici as Timer | undefined)?.cancel()
+  zamanlayici = $.clock.after(bekle, () => {
+    void taramaAdimi($)
+  })
 }
 
+/** Tarama sürerken gelen yenileme isteği: adım bitince hemen yeni adım. */
+let yenidenTara = false
+
+/** Taramayı hemen başlatır (sürüyorsa bitince yeniden); sonra kendi aralığıyla sürer. */
 function taramayiBaslat($: EngineInterface): void {
-  if (taramaSuruyor) return
+  if (taramaSuruyor) {
+    yenidenTara = true
+    return
+  }
   zamanlayici?.cancel()
   zamanlayici = undefined
   void taramaAdimi($)
 }
 
-/** "Yenile": klasör listeleri, süreç listesi, yollar, dil ve hesap kimlikleri baştan okunur. */
+/** "Yenile": klasör listeleri, süreç listesi, yollar, dil, git durumu ve hesap kimlikleri baştan okunur. */
 function tazeTara($: EngineInterface): void {
   listeOnbellegi.clear()
+  kirliKaydi.clear()
   pidKaydi = undefined
   sabitler = undefined
   hesapBilgileri = undefined
@@ -351,10 +501,153 @@ function tazeTara($: EngineInterface): void {
   taramayiBaslat($)
 }
 
-async function taramayiDurdur($: EngineInterface): Promise<void> {
-  zamanlayici?.cancel()
-  zamanlayici = undefined
-  await onbellegiKaydet($, await $.clock.now())
+// ---------------------------------------------------------------- izleyici ve bildirimler
+
+let izlemeZamanlayici: Timer | undefined
+let izlemeSuruyor = false
+/** Bir önceki izlemede bu projenin çalışan oturumlarının durumu (busy | idle | waiting). */
+let oncekiDurumlar: Map<string, string> | undefined
+type BekleyenOlay = { kayit: CanliKayit; olay: 'bitti' | 'onay'; ilk: number }
+/** Henüz sahiplenilmemiş bildirimler (masaüstünde çalışmayan oturumda bekletilir). */
+const bekleyenOlaylar = new Map<string, BekleyenOlay>()
+
+/**
+ * Oturumlar arası tek bildirim: olay $.store'a kilitle yazılır; önce yazan bildirir, öbürleri geçer.
+ * Son 10 dakikanın olayları tutulur.
+ */
+async function olayiSahiplen($: EngineInterface, anahtar: string, simdi: number): Promise<boolean> {
+  for (let deneme = 0; deneme < 4; deneme++) {
+    const kayit = (await $.store.get(OLAY_ANAHTARI, { isVersioned: true })) as { value?: unknown; version: number }
+    const eski = nesneMi(kayit.value) ? (kayit.value as Record<string, number>) : {}
+    if (eski[anahtar]) return false
+    const yeni: Record<string, number> = {}
+    for (const [a, t] of Object.entries(eski)) if (typeof t === 'number' && simdi - t < 10 * 60_000) yeni[a] = t
+    yeni[anahtar] = simdi
+    if ((await $.store.set(OLAY_ANAHTARI, yeni, { ifVersion: kayit.version })).isSet) return true
+  }
+  return false
+}
+
+async function bildir($: EngineInterface, anahtar: string, b: BekleyenOlay, simdi: number): Promise<void> {
+  // Mod depodan okunur: başka oturumda değiştirilmiş olabilir.
+  const depodaki = await $.store.get(BILDIRIM_ANAHTARI).catch(() => undefined)
+  const mod: BildirimModu = BILDIRIM_SIRASI.includes(depodaki as BildirimModu)
+    ? (depodaki as BildirimModu)
+    : await read($, bildirimModu)
+  if (mod === 'kapali') return
+  if (!(await olayiSahiplen($, anahtar, simdi))) return
+  const m = await metinleriAl($)
+  const veri = await read($, liste)
+  const satir = veri.oturumlar.find(o => o.cliKimligi === b.kayit.oturum)
+  const ad = satir?.baslik || b.kayit.ad || m.basliksiz
+  const metin = b.olay === 'bitti' ? m.bitti(ad) : m.onayBekliyor(ad)
+  const gonderim = await $.ui.notify(metin, { title: m.oturumlar, key: `oturum-${b.kayit.oturum}` }).catch(() => undefined)
+  if (!gonderim?.isSent) $.ui.toast(metin)
+  if (mod === 'sesli') void $.audio.play({ asset: SES_DOSYASI }).catch(() => undefined)
+}
+
+/**
+ * Çalışan oturum kayıtlarını izler: bu projenin terminal oturumu bitince (busy → idle) ya da onay
+ * isteyince (→ waiting) bildirir; bir oturumun durumu değişince listeyi hemen yeniler.
+ */
+async function izlemeAdimi($: EngineInterface): Promise<void> {
+  if (izlemeSuruyor) return
+  izlemeSuruyor = true
+  izlemeZamanlayici = undefined
+  try {
+    const simdi = await $.clock.now()
+    const sabit = await sabitleriAl($, simdi)
+    const pidler = await canliPidler($, sabit.windowsMu, simdi)
+    const klasor = canliKayitKlasoru(sabit)
+    const kayitlar: CanliKayit[] = []
+    let girdiler: { name: string; kind: string }[] = []
+    try {
+      girdiler = await $.fs.list(klasor)
+    } catch {
+      girdiler = []
+    }
+    for (const g of girdiler) {
+      if (g.kind !== 'file' || !g.name.endsWith('.json')) continue
+      try {
+        const k = canliKaydiCoz(await $.fs.read(birlestir(sabit.ayrac, klasor, g.name)))
+        if (!k) continue
+        if (pidler && !pidler.has(k.pid)) {
+          pidYenilensin = true
+          continue
+        }
+        if (projeIcinde(k.klasor, sabit.projeKoku)) kayitlar.push(k)
+      } catch {
+        // dosya o an yazılıyor ya da silindi
+      }
+    }
+    const yeni = new Map(kayitlar.map(k => [k.oturum, k.durum]))
+    const onceki = oncekiDurumlar
+    if (onceki) {
+      let degisti = yeni.size !== onceki.size
+      for (const k of kayitlar) {
+        const once = onceki.get(k.oturum)
+        if (once !== k.durum) degisti = true
+        if (once === undefined || k.oturum === sabit.buOturumKimligi || !terminalKaydiMi(k)) continue
+        const olay = once === 'busy' && k.durum === 'idle' ? 'bitti' : once !== 'waiting' && k.durum === 'waiting' ? 'onay' : undefined
+        if (olay) bekleyenOlaylar.set(`${k.oturum}:${olay}:${k.guncellendi}`, { kayit: k, olay, ilk: simdi })
+      }
+      const masaustundeyim = kayitlar.some(k => k.oturum === sabit.buOturumKimligi && k.masaustuKimligi !== '')
+      for (const [anahtar, b] of [...bekleyenOlaylar]) {
+        if (simdi - b.ilk > 60_000) {
+          bekleyenOlaylar.delete(anahtar)
+          continue
+        }
+        if (!masaustundeyim && simdi - b.ilk < TERMINAL_BEKLEME_MS) continue
+        bekleyenOlaylar.delete(anahtar)
+        await bildir($, anahtar, b, simdi).catch(() => undefined)
+      }
+      if (degisti) taramayiBaslat($)
+    }
+    oncekiDurumlar = yeni
+  } catch {
+    // izleme bu adımda yapılamadı: bir sonrakinde yeniden
+  } finally {
+    izlemeSuruyor = false
+  }
+  ;(izlemeZamanlayici as Timer | undefined)?.cancel()
+  izlemeZamanlayici = $.clock.after(IZLEME_MS, () => {
+    void izlemeAdimi($)
+  })
+}
+
+// ---------------------------------------------------------------- durum satırı ve sayaç
+
+let sonDurumSatiri: string | undefined | null = null
+
+/** Çubuk ve durum satırı için özet: panelle aynı hesap (gizlenenler sayılmaz). */
+async function ozetiHesapla($: EngineInterface, simdi: number): Promise<Ozet> {
+  const veri = await read($, liste)
+  return ozetSay(satirlariHazirla(veri.oturumlar, await read($, isaretler), await read($, notlar), await read($, gizlenenler), simdi))
+}
+
+/** "Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı · 1 dosyada çakışma"; hepsi sıfırsa boş. */
+async function durumSatiriniGuncelle($: EngineInterface, simdi: number): Promise<void> {
+  const m = await metinleriAl($)
+  const ozet = await ozetiHesapla($, simdi)
+  const parcalar = [
+    ozet.calisan > 0 ? m.durumSatiri.calisan(ozet.calisan) : '',
+    ozet.onay > 0 ? m.durumSatiri.onay(ozet.onay) : '',
+    ozet.takilan > 0 ? m.durumSatiri.takilan(ozet.takilan) : '',
+    ozet.cakisma > 0 ? m.durumSatiri.cakisma(ozet.cakisma) : '',
+  ].filter(Boolean)
+  const metin = parcalar.length > 0 ? `${m.oturumlar}: ${parcalar.join(' · ')}` : undefined
+  if (metin === sonDurumSatiri) return
+  sonDurumSatiri = metin
+  $.ui.status(metin)
+}
+
+/** Çubuktaki sayacın parçaları: "↻2", "⌛3", "⚠1" (sıfırlar yazılmaz). */
+function sayacParcalari(ozet: Ozet): string[] {
+  return [
+    ozet.calisan > 0 ? `↻${ozet.calisan}` : '',
+    ozet.bekleyen > 0 ? `⌛${ozet.bekleyen}` : '',
+    ozet.takilan > 0 ? `⚠${ozet.takilan}` : '',
+  ].filter(Boolean)
 }
 
 // ---------------------------------------------------------------- dil
@@ -470,6 +763,7 @@ async function diliGuncelle($: EngineInterface, zorla = false): Promise<Metinler
   const yeni = kayit.dil
   if ((await read($, dil)) !== yeni) {
     await update($, dil, () => yeni)
+    sonDurumSatiri = null
     if (await read($, acik)) await $.ui.open({ id: PANEL, title: metinlerOf(yeni).oturumlar }).catch(() => undefined)
   }
   return metinlerOf(yeni)
@@ -477,32 +771,37 @@ async function diliGuncelle($: EngineInterface, zorla = false): Promise<Metinler
 
 // ---------------------------------------------------------------- kalıcı değerler ve panel
 
-/** Elle işaretler ve hesap adları oturumlar arasında $.store'da tutulur; durum değerlerine yüklenir. */
+/** Kalıcı değerler (elle durumlar, adlar, notlar, gizlenenler, tercihler) $.store'dan durum değerlerine. */
 async function kaliciDegerleriYukle($: EngineInterface): Promise<void> {
   try {
     const isaret = await $.store.get(ISARET_ANAHTARI)
-    if (isaret && typeof isaret === 'object' && !Array.isArray(isaret)) {
-      await update($, isaretler, () => isaret as Record<string, DurumIsareti>)
-    }
+    if (nesneMi(isaret)) await update($, isaretler, () => isaret as Record<string, DurumIsareti>)
     const adlar = await $.store.get(AD_ANAHTARI)
-    if (adlar && typeof adlar === 'object' && !Array.isArray(adlar)) {
-      await update($, hesapAdlari, () => adlar as Record<string, string>)
-    }
+    if (nesneMi(adlar)) await update($, hesapAdlari, () => adlar as Record<string, string>)
     const kucukMu = await $.store.get(KUCUK_ANAHTARI)
     if (typeof kucukMu === 'boolean') await update($, kucuk, () => kucukMu)
+    const not = await $.store.get(NOT_ANAHTARI)
+    if (nesneMi(not)) await update($, notlar, () => not as Record<string, OturumNotu>)
+    const gizli = await $.store.get(GIZLI_ANAHTARI)
+    if (nesneMi(gizli)) await update($, gizlenenler, () => gizli as Record<string, number>)
+    const grup = await $.store.get(GRUP_ANAHTARI)
+    if (GRUP_MODLARI.includes(grup as GrupModu)) await update($, grupModu, () => grup as GrupModu)
+    const bildirim = await $.store.get(BILDIRIM_ANAHTARI)
+    if (BILDIRIM_SIRASI.includes(bildirim as BildirimModu)) await update($, bildirimModu, () => bildirim as BildirimModu)
   } catch {
     // depo okunamadı: bu oturumdaki değerler kalır
   }
 }
 
-/** Panel kapandı (düğmeyle ya da panelin kendi kapatma işaretiyle): tarama durur, önbellek kaydedilir. */
+/** Panel kapandı (düğmeyle ya da panelin kendi kapatma işaretiyle): önbellek kaydedilir; tarama seyrekleşir. */
 async function panelKapandi($: EngineInterface): Promise<void> {
   await update($, acik, () => false)
   await update($, duzenlenenHesap, () => '')
-  await taramayiDurdur($)
+  await update($, duzenlenenNot, () => '')
+  await onbellegiKaydet($, await $.clock.now())
 }
 
-/** Araç çubuğundaki düğme: yandaki Oturumlar panelini açar ya da kapatır. */
+/** Araç çubuğundaki düğme ya da `/oturumlar`: yandaki Oturumlar panelini açar ya da kapatır. */
 async function paneliAcKapa($: EngineInterface): Promise<void> {
   let m = await metinleriAl($)
   try {
@@ -532,11 +831,6 @@ async function aramaYaz($: EngineInterface, deger: string): Promise<void> {
   await update($, gosterilen, () => SAYFA)
 }
 
-/** Satırın elle işareti: kendi anahtarında, yoksa birleştirilen öbür kayıtlarınkinde. */
-function elleIsaret(isaret: Record<string, DurumIsareti>, o: OturumSatiri): DurumIsareti | undefined {
-  return isaret[o.anahtar] ?? o.esAnahtarlar.map(a => isaret[a]).find(x => x !== undefined)
-}
-
 /**
  * Sağdaki ok: araç çubuğunu tamamen kapatır (bant hiç çizilmez; istem kutusunun sağında yalnız ▴ kalır) ya da
  * yeniden açar. Panel durumuna dokunmaz.
@@ -550,21 +844,33 @@ async function cubuguKapatAc($: EngineInterface, kapali: boolean): Promise<void>
   }
 }
 
+/** Haritada satırın kendi ve birleştirilmiş öbür anahtarlarını kaldırır. */
+function satirAnahtarlariniSil<T>(harita: Record<string, T>, o: OturumSatiri): Record<string, T> {
+  const kopya = { ...harita }
+  delete kopya[o.anahtar]
+  for (const a of o.esAnahtarlar) delete kopya[a]
+  return kopya
+}
+
 /** Simgeye tıklama: durum sıradaki duruma geçer; otomatik duruma gelince elle işaret kalkar. */
 async function durumuDegistir($: EngineInterface, o: OturumSatiri): Promise<void> {
   try {
     const simdi = await $.clock.now()
-    await update($, isaretler, eski => {
-      const kopya = { ...eski }
-      const etkin = elleIsaret(kopya, o)?.durum ?? o.durum
-      const sonraki = DURUM_SIRASI[(DURUM_SIRASI.indexOf(etkin) + 1) % DURUM_SIRASI.length] ?? 'tamamlandi'
-      // Birleştirilmiş satırın öbür kayıtlarındaki eski işaretler de kalkar: işaret tek yerde tutulur.
-      for (const anahtar of o.esAnahtarlar) delete kopya[anahtar]
-      if (sonraki === o.durum) delete kopya[o.anahtar]
-      else kopya[o.anahtar] = { durum: sonraki, zaman: simdi }
-      return kopya
-    })
-    await $.store.set(ISARET_ANAHTARI, await read($, isaretler))
+    const etkin = satirDegeri(await read($, isaretler), o)?.durum ?? o.durum
+    const sonraki = DURUM_SIRASI[(DURUM_SIRASI.indexOf(etkin) + 1) % DURUM_SIRASI.length] ?? 'tamamlandi'
+    const yeni = await depoGuncelle<Record<string, DurumIsareti>>(
+      $,
+      ISARET_ANAHTARI,
+      eski => {
+        // Birleştirilmiş satırın öbür kayıtlarındaki eski işaretler de kalkar: işaret tek yerde tutulur.
+        const kopya = satirAnahtarlariniSil(eski, o)
+        if (sonraki !== o.durum) kopya[o.anahtar] = { durum: sonraki, zaman: simdi }
+        return kopya
+      },
+      {},
+    )
+    await update($, isaretler, () => yeni)
+    await durumSatiriniGuncelle($, simdi)
   } catch (hata) {
     $.ui.toast((await metinleriAl($)).bildirim.durumHatasi(hataMetni(hata)))
   }
@@ -583,17 +889,106 @@ async function hesabaBasildi($: EngineInterface, kimlik: string): Promise<void> 
 async function hesapAdiniKaydet($: EngineInterface, kimlik: string, ad: string): Promise<void> {
   try {
     const temiz = ad.trim().replace(/\s+/g, ' ').slice(0, 60)
-    await update($, hesapAdlari, eski => {
-      const kopya = { ...eski }
-      if (temiz) kopya[kimlik] = temiz
-      else delete kopya[kimlik]
-      return kopya
-    })
+    const yeni = await depoGuncelle<Record<string, string>>(
+      $,
+      AD_ANAHTARI,
+      eski => {
+        const kopya = { ...eski }
+        if (temiz) kopya[kimlik] = temiz
+        else delete kopya[kimlik]
+        return kopya
+      },
+      {},
+    )
+    await update($, hesapAdlari, () => yeni)
     await update($, duzenlenenHesap, () => '')
-    await $.store.set(AD_ANAHTARI, await read($, hesapAdlari))
   } catch (hata) {
     $.ui.toast((await metinleriAl($)).bildirim.adHatasi(hataMetni(hata)))
   }
+}
+
+/** Notu (ve sabitlemeyi) değiştirir; boş not ve sabit olmayan kayıt silinir. */
+async function notuDegistir($: EngineInterface, o: OturumSatiri, degistir: (eski: OturumNotu) => OturumNotu): Promise<void> {
+  try {
+    const yeni = await depoGuncelle<Record<string, OturumNotu>>(
+      $,
+      NOT_ANAHTARI,
+      eski => {
+        const onceki = satirDegeri(eski, o) ?? {}
+        const kopya = satirAnahtarlariniSil(eski, o)
+        const kayit = degistir(onceki)
+        const temiz: OturumNotu = {}
+        if (kayit.not) temiz.not = kayit.not
+        if (kayit.sabit) temiz.sabit = kayit.sabit
+        if (temiz.not || temiz.sabit) kopya[o.anahtar] = temiz
+        return kopya
+      },
+      {},
+    )
+    await update($, notlar, () => yeni)
+  } catch (hata) {
+    $.ui.toast((await metinleriAl($)).bildirim.durumHatasi(hataMetni(hata)))
+  }
+}
+
+async function sabitlemeyiDegistir($: EngineInterface, o: OturumSatiri): Promise<void> {
+  const simdi = await $.clock.now()
+  await notuDegistir($, o, eski => ({ ...eski, sabit: eski.sabit ? undefined : simdi }))
+}
+
+async function notuKaydet($: EngineInterface, o: OturumSatiri, metin: string): Promise<void> {
+  const temiz = metin.trim().replace(/\s+/g, ' ').slice(0, 200)
+  await notuDegistir($, o, eski => ({ ...eski, not: temiz || undefined }))
+  await update($, duzenlenenNot, () => '')
+}
+
+/** Satırları gizler (son etkinlikleriyle) ya da gizlemeyi kaldırır. */
+async function gizlemeyiDegistir($: EngineInterface, satirlar: readonly OturumSatiri[], gizle: boolean): Promise<void> {
+  try {
+    const yeni = await depoGuncelle<Record<string, number>>(
+      $,
+      GIZLI_ANAHTARI,
+      eski => {
+        let kopya = { ...eski }
+        for (const o of satirlar) {
+          kopya = satirAnahtarlariniSil(kopya, o)
+          if (gizle) kopya[o.anahtar] = o.sonEtkinlik
+        }
+        // Çok eski kayıtlar budanır: depo büyümesin.
+        const anahtarlar = Object.keys(kopya)
+        if (anahtarlar.length > 3000) for (const a of anahtarlar.slice(0, anahtarlar.length - 3000)) delete kopya[a]
+        return kopya
+      },
+      {},
+    )
+    await update($, gizlenenler, () => yeni)
+    const simdi = await $.clock.now()
+    // Gizlenen kalmadıysa "gizlenenleri göster" de kapanır: sonra gizlenenler soluk görünmesin.
+    if (!gizle) {
+      const kalan = satirlariHazirla((await read($, liste)).oturumlar, {}, {}, yeni, simdi).some(s => s.gizli)
+      if (!kalan) await update($, gizlenenleriGoster, () => false)
+    }
+    await durumSatiriniGuncelle($, simdi)
+  } catch (hata) {
+    $.ui.toast((await metinleriAl($)).bildirim.durumHatasi(hataMetni(hata)))
+  }
+}
+
+async function grupModunuSec($: EngineInterface, mod: GrupModu): Promise<void> {
+  await update($, grupModu, () => mod)
+  await update($, gosterilen, () => SAYFA)
+  await $.store.set(GRUP_ANAHTARI, mod).catch(() => undefined)
+}
+
+async function grubuAcKapa($: EngineInterface, anahtar: string): Promise<void> {
+  await update($, kapaliGruplar, eski => (eski.includes(anahtar) ? eski.filter(a => a !== anahtar) : [...eski, anahtar]))
+}
+
+async function bildirimModunuDegistir($: EngineInterface): Promise<void> {
+  const simdiki = await read($, bildirimModu)
+  const sonraki = BILDIRIM_SIRASI[(BILDIRIM_SIRASI.indexOf(simdiki) + 1) % BILDIRIM_SIRASI.length] ?? 'sesli'
+  await update($, bildirimModu, () => sonraki)
+  await $.store.set(BILDIRIM_ANAHTARI, sonraki).catch(() => undefined)
 }
 
 /**
@@ -669,81 +1064,10 @@ function bulunanKimlik(kimlik: string, bilgiler: Record<string, HesapBilgisi>): 
   return bilgi?.eposta || bilgi?.ad || ''
 }
 
-/**
- * Hesabın görünen adı: yerelde bulunan e-posta ya da ad; bulunamazsa kullanıcının verdiği ad, o da
- * yoksa "Bu hesap" / "Diğer hesap …" (seçili dilde).
- */
-function hesapAdi(o: OturumSatiri, adlar: Record<string, string>, bilgiler: Record<string, HesapBilgisi>, m: Metinler): string {
-  if (!o.hesapKimligi) return ''
-  return (
-    bulunanKimlik(o.hesapKimligi, bilgiler) ||
-    adlar[o.hesapKimligi] ||
-    (o.buHesap ? m.buHesap : m.digerHesap(o.hesapKimligi.slice(0, 6)))
-  )
-}
-
 /** Her hesaba sabit bir renk: kimlikler sıralanıp renk dizisinden sırayla verilir. */
 function hesapRenkleri(oturumlar: readonly OturumSatiri[]): Map<string, string> {
   const kimlikler = [...new Set(oturumlar.flatMap(o => [o.hesapKimligi, ...o.ortakHesaplar]).filter(Boolean))].sort()
   return new Map(kimlikler.map((k, i) => [k, HESAP_RENKLERI[i % HESAP_RENKLERI.length] ?? '#2563eb']))
-}
-
-/** Bir hesap kimliğinin görünen adı (satırdan bağımsız): ortak hesapları yazmak için. */
-function kimlikAdi(kimlik: string, adlar: Record<string, string>, bilgiler: Record<string, HesapBilgisi>, m: Metinler): string {
-  return bulunanKimlik(kimlik, bilgiler) || adlar[kimlik] || m.digerHesap(kimlik.slice(0, 6))
-}
-
-function altYazi(s: Satir, simdi: number, m: Metinler): string {
-  const o = s.o
-  const parcalar: string[] = [m.kaynak[o.kaynak]]
-  if (s.ortak.length > 0) parcalar.push(m.ortakKonusma(s.ortak.join(', ')))
-  if (o.calismaYeri) parcalar.push(m.worktree(o.calismaYeri))
-  const zaman = goreceZaman(m, o.sonEtkinlik, simdi)
-  if (zaman) parcalar.push(zaman)
-  if (o.buOturum) parcalar.push(m.buOturum)
-  if (s.elle) parcalar.push(m.elleIsaretlendi)
-  const ayrinti = ayrintiYazisi(o, m)
-  if (ayrinti) parcalar.push(ayrinti)
-  return parcalar.join(' · ')
-}
-
-/** Çizilecek satır: otomatik durumun üstüne elle işaret, hesap adı ve ortak hesapların adları. */
-type Satir = { o: OturumSatiri; etkin: OturumDurumu; elle: boolean; hesap: string; ortak: string[] }
-
-/** Aramanın baktığı metin: görünen yazılar seçili dilde; durum sözcükleri ayrıca İngilizce de. */
-function aramaHedefi(s: Satir, bilgiler: Record<string, HesapBilgisi>, m: Metinler): string {
-  const bilgi = bilgiler[s.o.hesapKimligi]
-  const en = METINLER.en
-  return [
-    basligi(s.o, m),
-    ayrintiYazisi(s.o, m),
-    m.kaynak[s.o.kaynak],
-    s.o.kaynak === 'masaustu' ? 'desktop' : 'cli',
-    s.hesap,
-    ...s.ortak,
-    s.ortak.length > 0 ? m.ortakKonusma('') : '',
-    bilgi?.eposta ?? '',
-    bilgi?.ad ?? '',
-    s.o.buHesap ? m.buHesap : s.o.hesapKimligi ? m.digerHesap('') : '',
-    s.o.calismaYeri ? m.worktree(s.o.calismaYeri) : '',
-    m.durum[s.etkin],
-    m.durumSozcukleri[s.etkin],
-    m === en ? '' : `${en.durum[s.etkin]} ${en.durumSozcukleri[s.etkin]}`,
-    s.o.buOturum ? m.buOturum : '',
-    s.elle ? m.elleIsaretlendi : '',
-  ].join(' ')
-}
-
-type Sayilar = Record<OturumDurumu, number> & { tumu: number }
-
-function say(durumlar: readonly OturumDurumu[]): Sayilar {
-  const sayilar: Sayilar = { tumu: durumlar.length, calisiyor: 0, bekliyor: 0, tamamlandi: 0 }
-  for (const d of durumlar) sayilar[d]++
-  return sayilar
-}
-
-function ozetCumlesi(s: Sayilar, m: Metinler): string {
-  return m.ozet(s.calisiyor, s.bekliyor, s.tamamlandi)
 }
 
 function bosMesaji(veri: OturumListesi, sorgu: string, secili: OturumFiltresi, m: Metinler): string {
@@ -761,17 +1085,27 @@ export const register: Register = on => {
     await kaliciDegerleriYukle($)
     sistemDilleriKaydi = undefined
     const m = await diliGuncelle($, true).catch(() => metinleriAl($))
-    // Panel açıkken mod yeniden yüklendiyse: panel yeniden açılır (açıksa yerinde kalır), tarama sürer.
+    await $.command.register({ name: KOMUT, description: m.komutAciklamasi }).catch(() => undefined)
+    // Panel açıkken mod yeniden yüklendiyse: panel yeniden açılır (açıksa yerinde kalır).
     // Açılamazsa düğme kapalı görünür; tek tıkla yeniden açılır.
     if (await read($, acik)) {
       const acilis = await $.ui.open({ id: PANEL, title: m.oturumlar }).catch(() => undefined)
-      if (acilis?.isPlaced) taramayiBaslat($)
-      else await update($, acik, () => false)
+      if (!acilis?.isPlaced) await update($, acik, () => false)
     }
+    // Tarama ve izleme oturum boyunca arka planda: sayaç, durum satırı ve bildirimler panel kapalıyken de.
+    taramayiBaslat($)
+    void izlemeAdimi($)
     return sonuc
   })
 
-  // Panel kapanınca (düğmeyle ya da panelin kendi kapatma işaretiyle) tarama durur, önbellek kaydedilir.
+  // `/oturumlar`: paneli açar ya da kapatır.
+  on('command.run', { command: KOMUT }, async $ => {
+    await paneliAcKapa($)
+    const m = await metinleriAl($)
+    return { text: (await read($, acik)) ? m.komutAcildi : m.komutKapandi, isTextDisplayOnly: true }
+  })
+
+  // Panel kapanınca (düğmeyle ya da panelin kendi kapatma işaretiyle) önbellek kaydedilir.
   // Kapanmayı hiçbir durumda engellemez: kanca hata verse de .catch kapanmayı sürdürür.
   on('ui.close', async ($, e, next) => {
     const sonuc = await next(e)
@@ -779,24 +1113,33 @@ export const register: Register = on => {
     return sonuc
   }).catch(($, e, next) => next(e))
 
-  // Araç çubuğu: istem kutusunun üstündeki satır. Solda "Oturumlar" (yandaki paneli açar/kapatır), en sağda
-  // ▾ (çubuğu tamamen kapatır). Masaüstünde ve terminalde tek satırlık bir Client çizer: düğmelerin iç
-  // boşluğu olmadığından çubuk olabildiğince alçak kalır; dış çerçeve ve boşlukları uygulamanındır.
+  // Araç çubuğu: istem kutusunun üstündeki satır. Solda "Oturumlar" ve sayaç (yandaki paneli açar/kapatır),
+  // en sağda ▾ (çubuğu tamamen kapatır). Masaüstünde ve terminalde tek satırlık bir Client çizer: düğmelerin
+  // iç boşluğu olmadığından çubuk olabildiğince alçak kalır; dış çerçeve ve boşlukları uygulamanındır.
   // Kapalıyken bant hiç çizilmez: yalnız istem kutusunun sağındaki ▴ (BesidePrompt) kalır.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || (await read($, kucuk))) return next(e)
     const acikMi = await read($, acik)
     const m = await metinleriAl($)
+    const ozet = await ozetiHesapla($, await $.clock.now())
+    const sayac = sayacParcalari(ozet)
     if (e.surface === 'desktop' || e.surface === 'terminal') {
       const { Box, Client } = $.ui.resolve(e)
-      // Yazının tıklanınca sayıldığı genişlik: yazı + yanındaki boşluk (geniş Doğu Asya harfleri 2 sütun).
-      const yaziGenisligi = ekranGenisligi(m.oturumlar) + 3
+      // Yazının ve sayacın tıklanınca sayıldığı genişlik; Client her parçanın önüne iki boşluk koyar
+      // (geniş Doğu Asya harfleri ve emoji 2 sütun).
+      const yaziGenisligi = ekranGenisligi(m.oturumlar + sayac.map(p => `  ${p}`).join('')) + 3
       return (
         <Box flexDirection="row">
           <Client
             key="cubuk"
             module="./cubuk-istemci.tsx"
-            props={{ tur: 'bant', acik: acikMi, etiket: m.oturumlar, yaziGenisligi }}
+            props={{
+              tur: 'bant',
+              acik: acikMi,
+              etiket: m.oturumlar,
+              yaziGenisligi,
+              sayac: { calisan: ozet.calisan, bekleyen: ozet.bekleyen, takilan: ozet.takilan },
+            }}
             flexGrow={1}
           />
         </Box>
@@ -804,12 +1147,18 @@ export const register: Register = on => {
     }
     // Client çizmeyen yüzeyler (VS Code, telefon): düğmelerle.
     const { Box, Text, Button } = $.ui.resolve(e)
+    const sayacYazisi = sayac.join(' ')
     return (
       <Box flexDirection="row" alignItems="center">
-        <Button key="oturumlar" plain label={m.oturumlar} onPress={() => paneliAcKapa($)}>
+        <Button key="oturumlar" plain label={sayacYazisi ? `${m.oturumlar} ${sayacYazisi}` : m.oturumlar} onPress={() => paneliAcKapa($)}>
           <Text size="caption" weight="semibold" color={acikMi ? 'claude' : undefined}>
             {m.oturumlar}
           </Text>
+          {sayacYazisi !== '' && (
+            <Text size="caption" dimColor>
+              {` ${sayacYazisi}`}
+            </Text>
+          )}
         </Button>
         <Box flexGrow={1} />
         <Button key="cubuk-ok" plain label={m.cubuguKapat} onPress={() => cubuguKapatAc($, true)}>
@@ -862,46 +1211,119 @@ export const register: Register = on => {
     const secili = await read($, filtre)
     const adet = await read($, gosterilen)
     const sorgu = await read($, arama)
-    const elleIsaretler = await read($, isaretler)
     const adlar = await read($, hesapAdlari)
     const duzenlenen = await read($, duzenlenenHesap)
+    const notDuzenlenen = await read($, duzenlenenNot)
+    const mod = await read($, grupModu)
+    const kapalilar = await read($, kapaliGruplar)
+    const gizliGoster = await read($, gizlenenleriGoster)
+    const bildirim = await read($, bildirimModu)
     const m = await metinleriAl($)
     const simdi = await $.clock.now()
+    const masaustu = e.surface !== 'terminal'
 
     const renkler = hesapRenkleri(veri.oturumlar)
-    const satirlar: Satir[] = veri.oturumlar.map(o => {
-      const isaret = elleIsaret(elleIsaretler, o)
-      return {
-        o,
-        etkin: isaret?.durum ?? o.durum,
-        elle: isaret !== undefined,
-        hesap: hesapAdi(o, adlar, veri.hesaplar, m),
-        ortak: o.ortakHesaplar.map(k => kimlikAdi(k, adlar, veri.hesaplar, m)),
-      }
-    })
-    const toplam = say(satirlar.map(s => s.etkin))
+    const buHesapKimligi = veri.oturumlar.find(o => o.buHesap)?.hesapKimligi ?? ''
+    /** Hesabın görünen adı: yerelde bulunan e-posta ya da ad; bulunamazsa verilen ad, o da yoksa "Bu hesap" / "Diğer hesap …". */
+    const hesapEtiketiAdi = (kimlik: string) =>
+      bulunanKimlik(kimlik, veri.hesaplar) ||
+      adlar[kimlik] ||
+      (kimlik === buHesapKimligi ? m.buHesap : m.digerHesap(kimlik.slice(0, 6)))
+    const satirlar = satirlariHazirla(veri.oturumlar, await read($, isaretler), await read($, notlar), await read($, gizlenenler), simdi)
+    const ozet = ozetSay(satirlar)
 
     if (e.props.placement === 'widget') {
       return (
         <Box flexDirection="column">
           <Text bold>{m.oturumlar}</Text>
-          <Text dimColor>{ozetCumlesi(toplam, m)}</Text>
+          <Text dimColor>{m.ozet(ozet.calisan, ozet.bekleyen, satirlar.filter(s => !s.gizli && s.etkin === 'tamamlandi').length)}</Text>
         </Box>
       )
     }
 
-    const aramali = satirlar.filter(s => aramayaUyar(sorgu, aramaHedefi(s, veri.hesaplar, m)))
-    const aramaSayilari = say(aramali.map(s => s.etkin))
-    const suzulmus = secili === 'tumu' ? aramali : aramali.filter(s => s.etkin === secili)
-    const gorunen = suzulmus.slice(0, adet)
+    const en = METINLER.en
+    const aramaMetni = (s: GorunumSatiri) => {
+      const bilgi = veri.hesaplar[s.o.hesapKimligi]
+      return [
+        basligi(s.o, m),
+        ayrintiYazisi(s.o, m),
+        s.not,
+        m.kaynak[s.o.kaynak],
+        s.o.kaynak === 'masaustu' ? 'desktop' : 'cli',
+        s.o.hesapKimligi ? hesapEtiketiAdi(s.o.hesapKimligi) : '',
+        ...s.o.ortakHesaplar.map(hesapEtiketiAdi),
+        s.o.ortakHesaplar.length > 0 ? m.ortakKonusma('') : '',
+        bilgi?.eposta ?? '',
+        bilgi?.ad ?? '',
+        s.o.buHesap ? m.buHesap : s.o.hesapKimligi ? m.digerHesap('') : '',
+        s.o.calismaYeri ? m.worktree(s.o.calismaYeri) : '',
+        m.durum[s.etkin],
+        m.durumSozcukleri[s.etkin],
+        m === en ? '' : `${en.durum[s.etkin]} ${en.durumSozcukleri[s.etkin]}`,
+        s.o.buOturum ? m.buOturum : '',
+        s.elle ? m.elleIsaretlendi : '',
+        s.takildi ? `${m.takildi} ${en.takildi}` : '',
+        s.sabit ? m.sabitlenenler : '',
+        ...s.o.cakismalar.map(c => sonParca(c.dosya)),
+      ].join(' ')
+    }
+    const gorunum = gorunumuKur({
+      satirlar,
+      sorgu,
+      filtre: secili,
+      grupModu: mod,
+      kapaliGruplar: kapalilar,
+      gizlenenleriGoster: gizliGoster,
+      adet,
+      simdi,
+      ofsetDk: new Date(simdi).getTimezoneOffset(),
+      aramaMetni,
+      buHesap: buHesapKimligi,
+      hesapAdi: kimlik => (kimlik ? hesapEtiketiAdi(kimlik) : m.hesapYok),
+    })
     const projeAdi = sonParca(veri.proje)
     const altBilgi = veri.kalanIs > 0 ? m.taraniyor(veri.kalanIs) : ''
 
-    const durumDugmesi = (s: Satir) => {
-      const etiket = `${m.durum[s.etkin]}${s.elle ? ` ${m.elle}` : ''}`
-      if (e.surface === 'terminal') {
-        const glif = s.etkin === 'tamamlandi' ? '✔' : s.etkin === 'calisiyor' ? '↻' : '⌛'
-        const renk = s.etkin === 'tamamlandi' ? 'success' : s.etkin === 'calisiyor' ? 'suggestion' : 'warning'
+    /** Premium süzgeç ve gruplama çipleri: masaüstünde yuvarlak çerçeveli, seçili olan dolgulu. */
+    const cip = (anahtar: string, etiket: string, seciliMi: boolean, sayi: number | undefined, onPress: () => unknown) => {
+      const ad = sayi === undefined ? etiket : `${etiket} ${sayi}`
+      if (!masaustu) {
+        return (
+          <Button key={anahtar} plain label={ad} onPress={onPress}>
+            <Text inverse={seciliMi} bold={seciliMi} dimColor={!seciliMi}>{` ${ad} `}</Text>
+          </Button>
+        )
+      }
+      return (
+        <Button key={anahtar} plain label={ad} onPress={onPress}>
+          <Box
+            key={`${anahtar}-kutu`}
+            flexDirection="row"
+            gap="xs"
+            paddingX="sm"
+            borderStyle="round"
+            borderColor={seciliMi ? 'claude' : 'subtle'}
+            backgroundColor={seciliMi ? 'claude' : undefined}
+            hover={seciliMi ? undefined : { borderColor: 'claude' }}
+          >
+            <Text size="caption" weight={seciliMi ? 'semibold' : 'medium'} color={seciliMi ? 'inverseText' : undefined}>
+              {etiket}
+            </Text>
+            {sayi !== undefined && (
+              <Text size="caption" weight="semibold" tabular color={seciliMi ? 'inverseText' : 'subtle'}>
+                {String(sayi)}
+              </Text>
+            )}
+          </Box>
+        </Button>
+      )
+    }
+
+    const durumDugmesi = (s: GorunumSatiri) => {
+      const etiket = `${s.takildi ? `${m.takildi} · ` : ''}${m.durum[s.etkin]}${s.elle ? ` ${m.elle}` : ''}`
+      if (!masaustu) {
+        const glif = s.takildi ? '⚠' : s.etkin === 'tamamlandi' ? '✔' : s.etkin === 'calisiyor' ? '↻' : '⌛'
+        const renk = s.takildi ? 'error' : s.etkin === 'tamamlandi' ? 'success' : s.etkin === 'calisiyor' ? 'suggestion' : 'warning'
         return (
           <Button key={`durum-${s.o.anahtar}`} plain label={etiket} onPress={() => durumuDegistir($, s.o)}>
             <Text color={renk}>{glif}</Text>
@@ -911,31 +1333,26 @@ export const register: Register = on => {
       const { Svg } = $.ui.resolve(e)
       return (
         <Button key={`durum-${s.o.anahtar}`} plain label={etiket} onPress={() => durumuDegistir($, s.o)}>
-          <Svg source={DURUM_SVG[s.etkin]} alt={etiket} width={16} height={16} />
+          <Svg source={s.takildi ? TAKILDI_SVG : DURUM_SVG[s.etkin]} alt={etiket} width={16} height={16} />
         </Button>
       )
     }
 
     // Hesapların renk açıklaması: e-posta ya da ad yerelde bulunduysa düz yazı (tıklanamaz); bulunamadıysa
     // çift tıklayıp ad verilir (satırların tamamı oturumu açtığından ad verme burada).
-    const buHesapKimligi = veri.oturumlar.find(o => o.buHesap)?.hesapKimligi ?? ''
-    const hesapEtiketiAdi = (kimlik: string) =>
-      bulunanKimlik(kimlik, veri.hesaplar) ||
-      adlar[kimlik] ||
-      (kimlik === buHesapKimligi ? m.buHesap : m.digerHesap(kimlik.slice(0, 6)))
     const hesapCipi = (kimlik: string) => {
       const renk = renkler.get(kimlik) ?? '#2563eb'
       const ad = hesapEtiketiAdi(kimlik)
       if (bulunanKimlik(kimlik, veri.hesaplar)) {
         return (
-          <Text size="caption" weight="semibold" color={renk}>
+          <Text size="caption" weight="medium" color={renk}>
             {ad}
           </Text>
         )
       }
       return (
         <Button key={`hesap-${kimlik}`} plain label={ad} onPress={() => hesabaBasildi($, kimlik)}>
-          <Text size="caption" weight="semibold" color={renk}>
+          <Text size="caption" weight="medium" color={renk}>
             {ad}
           </Text>
         </Button>
@@ -943,40 +1360,223 @@ export const register: Register = on => {
     }
     const [adOncesi, adSonrasi] = m.yeniAd
 
+    const altYazi = (s: GorunumSatiri) => {
+      const o = s.o
+      const parcalar: string[] = [m.kaynak[o.kaynak]]
+      if (o.ortakHesaplar.length > 0) parcalar.push(m.ortakKonusma(o.ortakHesaplar.map(hesapEtiketiAdi).join(', ')))
+      if (o.calismaYeri) parcalar.push(m.worktree(o.calismaYeri))
+      const zaman = goreceZaman(m, o.sonEtkinlik, simdi)
+      if (zaman) parcalar.push(zaman)
+      if (o.buOturum) parcalar.push(m.buOturum)
+      if (s.elle) parcalar.push(m.elleIsaretlendi)
+      const ayrinti = ayrintiYazisi(o, m)
+      if (ayrinti) parcalar.push(ayrinti)
+      return parcalar.join(' · ')
+    }
+
+    const cakismaMetni = (s: GorunumSatiri) => {
+      const dosyalar = [...new Set(s.o.cakismalar.map(c => sonParca(c.dosya)))]
+      const oturumlar = [...new Set(s.o.cakismalar.flatMap(c => c.oturumlar))]
+        .map(a => veri.oturumlar.find(o => o.anahtar === a || o.esAnahtarlar.includes(a)))
+        .map(o => (o ? basligi(o, m) : m.basliksiz))
+      const dosyaMetni = dosyalar.length > 2 ? `${dosyalar.slice(0, 2).join(', ')} +${dosyalar.length - 2}` : dosyalar.join(', ')
+      const oturumMetni = oturumlar.length > 1 ? `${oturumlar[0] ?? ''} +${oturumlar.length - 1}` : (oturumlar[0] ?? '')
+      return m.cakisma(dosyaMetni, oturumMetni)
+    }
+
+    /** Satırın sağındaki küçük işlemler: sabitle, not, gizle / geri getir. Her zaman görünür, soluk. */
+    const islemler = (s: GorunumSatiri) => (
+      <Box flexDirection="row" gap="xs" alignItems="center">
+        <Button
+          key={`sabit-${s.o.anahtar}`}
+          plain
+          dimColor={s.sabit === 0}
+          label={s.sabit ? m.sabitlemeyiKaldir : m.sabitle}
+          onPress={() => sabitlemeyiDegistir($, s.o)}
+        >
+          <Text size="caption" color={s.sabit ? 'claude' : undefined}>
+            📌
+          </Text>
+        </Button>
+        <Button
+          key={`not-ac-${s.o.anahtar}`}
+          plain
+          dimColor
+          label={m.notEkle}
+          onPress={() => update($, duzenlenenNot, eski => (eski === s.o.anahtar ? '' : s.o.anahtar))}
+        >
+          <Text size="caption">✎</Text>
+        </Button>
+        <Button
+          key={`gizle-${s.o.anahtar}`}
+          plain
+          dimColor
+          label={s.gizli ? m.goster : m.gizle}
+          onPress={() => gizlemeyiDegistir($, [s.o], !s.gizli)}
+        >
+          <Text size="caption">{s.gizli ? '↺' : '⊘'}</Text>
+        </Button>
+      </Box>
+    )
+
+    const satirCiz = (s: GorunumSatiri) => (
+      <Box key={`satir-${s.o.anahtar}`} flexDirection="column">
+        <Box flexDirection="row" gap={1} alignItems="flex-start">
+          {durumDugmesi(s)}
+          {/* Satırın (simge ve işlemler dışında) tamamı tek kart düğme: nereye tıklanırsa oturum açılır. */}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+            <Button key={`ac-${s.o.anahtar}`} plain label={basligi(s.o, m)} onPress={press => oturumuAc($, s.o, press.surface)}>
+              <Box flexDirection="column">
+                <Text
+                  size="title"
+                  weight={s.o.buOturum ? 'bold' : 'semibold'}
+                  wrap="truncate-end"
+                  maxLines={1}
+                  dimColor={s.gizli}
+                >
+                  {basligi(s.o, m)}
+                </Text>
+                <Box flexDirection="row" gap={1}>
+                  {s.o.hesapKimligi !== '' && (
+                    <Text size="caption" weight="medium" color={renkler.get(s.o.hesapKimligi) ?? '#2563eb'}>
+                      {hesapEtiketiAdi(s.o.hesapKimligi)}
+                    </Text>
+                  )}
+                  <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>
+                    {altYazi(s)}
+                  </Text>
+                </Box>
+                {s.not !== '' && (
+                  <Box flexDirection="row" gap="xs" flexWrap="wrap">
+                    <Text size="caption" dimColor>
+                      ✎
+                    </Text>
+                    {notParcalari(s.not)
+                      .filter(p => p.metin.trim() !== '')
+                      .map(p =>
+                        p.etiket ? (
+                          <Text size="caption" color="suggestion" weight="semibold">
+                            {p.metin}
+                          </Text>
+                        ) : (
+                          <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>
+                            {p.metin.trim()}
+                          </Text>
+                        ),
+                      )}
+                  </Box>
+                )}
+                {s.takildi && (
+                  <Text size="caption" color="error" weight="semibold">
+                    {`⚠ ${m.takildi} · ${sureMetni(m, simdi - takilmaBaslangici(s.o))}`}
+                  </Text>
+                )}
+                {s.o.cakismalar.length > 0 && (
+                  <Text size="caption" color="warning" weight="medium" wrap="truncate-end" maxLines={2}>
+                    {cakismaMetni(s)}
+                  </Text>
+                )}
+              </Box>
+            </Button>
+          </Box>
+          {islemler(s)}
+        </Box>
+        {notDuzenlenen === s.o.anahtar && (
+          <Box flexDirection="row" gap={1} alignItems="center">
+            <Box flexGrow={1}>
+              <Input
+                key={`not-${s.o.anahtar}`}
+                value={s.not}
+                placeholder={m.notIpucu}
+                submitLabel={m.kaydet}
+                onSubmit={deger => notuKaydet($, s.o, deger)}
+              />
+            </Box>
+            <Button key={`not-vazgec-${s.o.anahtar}`} plain label={m.vazgec} onPress={() => update($, duzenlenenNot, () => '')}>
+              <Text size="footnote" dimColor>
+                {m.vazgec}
+              </Text>
+            </Button>
+          </Box>
+        )}
+      </Box>
+    )
+
+    const grupAdi = (anahtar: string) => {
+      if (anahtar === SABIT_GRUP) return `📌 ${m.sabitlenenler}`
+      if (mod === 'tarih') return m.tarihGrubu[anahtar as keyof Metinler['tarihGrubu']] ?? anahtar
+      if (mod === 'worktree') return anahtar ? m.worktree(anahtar) : m.anaKlasor
+      return anahtar ? hesapEtiketiAdi(anahtar) : m.hesapYok
+    }
+
+    const tamamlananlar = satirlar.filter(s => !s.gizli && s.sabit === 0 && s.etkin === 'tamamlandi').map(s => s.o)
+
     return (
       <Box flexDirection="column" gap={1}>
-        <Input
-          key="arama"
-          value={sorgu}
-          placeholder={m.aramaIpucu}
-          submitLabel={m.ara}
-          onInput={deger => aramaYaz($, deger)}
-          onSubmit={deger => aramaYaz($, deger)}
-        />
-        <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
-          <Text size="footnote" dimColor>
-            {projeAdi ? `${projeAdi} · ` : ''}
-            {ozetCumlesi(toplam, m)}
-            {altBilgi ? ` · ${altBilgi}` : ''}
-          </Text>
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Box flexGrow={1} flexShrink={1}>
+            <Input
+              key="arama"
+              value={sorgu}
+              placeholder={m.aramaIpucu}
+              submitLabel={m.ara}
+              onInput={deger => aramaYaz($, deger)}
+              onSubmit={deger => aramaYaz($, deger)}
+            />
+          </Box>
           <Button key="yenile" plain label={m.yenile} onPress={() => tazeTara($)}>
-            <Text size="footnote" dimColor>
-              {`↻ ${m.yenile}`}
+            <Text size="caption" dimColor>
+              ↻
+            </Text>
+          </Button>
+          <Button
+            key="bildirim"
+            plain
+            label={`${m.bildirimModu[bildirim]} — ${m.bildirimKapsami}`}
+            onPress={() => bildirimModunuDegistir($)}
+          >
+            <Text size="caption" dimColor={bildirim === 'kapali'}>
+              {`${BILDIRIM_SIMGESI[bildirim]} ${m.bildirimModu[bildirim]}`}
             </Text>
           </Button>
         </Box>
-        <Box flexDirection="row" gap={1} flexWrap="wrap">
-          {FILTRELER.map(f => (
+        <Box flexDirection="row" gap="xs" flexWrap="wrap" alignItems="center">
+          {FILTRELER.map(f =>
+            cip(`filtre-${f}`, m.filtre[f], secili === f, gorunum.sayilar[f], async () => {
+              await update($, filtre, () => f)
+              await update($, gosterilen, () => SAYFA)
+            }),
+          )}
+        </Box>
+        <Text size="caption" dimColor>
+          {projeAdi ? `${projeAdi} · ` : ''}
+          {m.ozet(ozet.calisan, ozet.bekleyen, satirlar.filter(s => !s.gizli && s.etkin === 'tamamlandi').length)}
+          {altBilgi ? ` · ${altBilgi}` : ''}
+        </Text>
+        <Box flexDirection="row" gap="xs" flexWrap="wrap" alignItems="center">
+          <Text size="caption" dimColor>
+            {m.grupla}
+          </Text>
+          {GRUP_MODLARI.map(g => cip(`grup-modu-${g}`, m.grupModu[g], mod === g, undefined, () => grupModunuSec($, g)))}
+          <Box flexGrow={1} />
+          {tamamlananlar.length > 0 && (
+            <Button key="tamamlananlari-gizle" plain dimColor label={m.tamamlananlariGizle} onPress={() => gizlemeyiDegistir($, tamamlananlar, true)}>
+              <Text size="caption">{`⊘ ${m.tamamlananlariGizle}`}</Text>
+            </Button>
+          )}
+          {gorunum.gizliSayisi > 0 && (
             <Button
-              key={`filtre-${f}`}
-              label={`${m.filtre[f]} ${aramaSayilari[f]}`}
-              variant={secili === f ? 'primary' : 'secondary'}
-              onPress={async () => {
-                await update($, filtre, () => f)
-                await update($, gosterilen, () => SAYFA)
-              }}
-            />
-          ))}
+              key="gizlenenler"
+              plain
+              dimColor
+              label={gizliGoster ? m.gizlenenleriSakla(gorunum.gizliSayisi) : m.gizlenenleriGoster(gorunum.gizliSayisi)}
+              onPress={() => update($, gizlenenleriGoster, eski => !eski)}
+            >
+              <Text size="caption">
+                {gizliGoster ? m.gizlenenleriSakla(gorunum.gizliSayisi) : m.gizlenenleriGoster(gorunum.gizliSayisi)}
+              </Text>
+            </Button>
+          )}
         </Box>
         {renkler.size > 0 && (
           <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
@@ -1014,46 +1614,41 @@ export const register: Register = on => {
           </Text>
         ))}
         <Box flexDirection="column" gap={1}>
-          {gorunen.length === 0 ? (
+          {gorunum.gosterilen === 0 && gorunum.gruplar.every(g => !g.kapali) ? (
             <Text dimColor size="footnote">
               {bosMesaji(veri, sorgu, secili, m)}
             </Text>
           ) : (
-            gorunen.map(s => (
-              <Box key={`satir-${s.o.anahtar}`} flexDirection="row" gap={1} alignItems="flex-start">
-                {durumDugmesi(s)}
-                {/* Satırın (simge dışında) tamamı tek kart düğme: nereye tıklanırsa oturum açılır. */}
-                <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-                  <Button key={`ac-${s.o.anahtar}`} plain label={basligi(s.o, m)} onPress={press => oturumuAc($, s.o, press.surface)}>
-                    <Box flexDirection="column">
-                      <Text size="heading" weight={s.o.buOturum ? 'bold' : 'semibold'} wrap="truncate-end" maxLines={1}>
-                        {basligi(s.o, m)}
-                      </Text>
-                      <Box flexDirection="row" gap={1}>
-                        {s.hesap !== '' && (
-                          <Text size="caption" weight="semibold" color={renkler.get(s.o.hesapKimligi) ?? '#2563eb'}>
-                            {s.hesap}
-                          </Text>
-                        )}
-                        <Text size="caption" dimColor wrap="truncate-end" maxLines={1}>
-                          {altYazi(s, simdi, m)}
-                        </Text>
-                      </Box>
-                    </Box>
+            gorunum.gruplar.map(g => (
+              <Box key={`grup-${g.anahtar || '_'}`} flexDirection="column" gap={1}>
+                {!(mod === 'yok' && g.anahtar === TEK_GRUP) && (
+                  <Button
+                    key={`grup-baslik-${g.anahtar || '_'}`}
+                    plain
+                    label={`${grupAdi(g.anahtar)} (${g.toplam})`}
+                    onPress={() => grubuAcKapa($, grupKapaliAnahtari(mod, g.anahtar))}
+                  >
+                    <Text size="caption" weight="semibold" dimColor>
+                      {`${g.kapali ? '▸' : '▾'} ${grupAdi(g.anahtar)}`}
+                    </Text>
+                    <Text size="caption" dimColor>
+                      {` ${g.toplam}`}
+                    </Text>
                   </Button>
-                </Box>
+                )}
+                {g.satirlar.map(satirCiz)}
               </Box>
             ))
           )}
         </Box>
-        {suzulmus.length > gorunen.length && (
+        {gorunum.toplam > gorunum.gosterilen && (
           <Button
             key="daha-fazla"
             plain
-            label={m.dahaFazla(gorunen.length, suzulmus.length)}
+            label={m.dahaFazla(gorunum.gosterilen, gorunum.toplam)}
             onPress={() => update($, gosterilen, n => n + SAYFA)}
           >
-            <Text size="footnote">{m.dahaFazla(gorunen.length, suzulmus.length)}</Text>
+            <Text size="footnote">{m.dahaFazla(gorunum.gosterilen, gorunum.toplam)}</Text>
           </Button>
         )}
       </Box>

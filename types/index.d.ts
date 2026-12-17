@@ -86,7 +86,40 @@ export type OturumSatiri = {
   ortakHesaplar: string[]
   /** Birleştirilen öbür kayıtların satır anahtarları: elle işaret onlarda da aranır. */
   esAnahtarlar: string[]
+  /** Oturumun süreci şu an çalışıyor mu (açık oturum). */
+  canli: boolean
+  /** Çalışan oturumun şu anki durumuna geçtiği an (onay beklemeye başlama), epoch ms; bilinmiyorsa 0. */
+  durumZamani: number
+  /** Açık oturumun yakın zamanda değiştirdiği dosyalar (tam yol). */
+  duzenlenen: string[]
+  /** Başka açık oturumların da değiştirdiği, henüz commit'lenmemiş dosyalar. */
+  cakismalar: Cakisma[]
 }
+
+/** Bir dosyayı bu oturumla birlikte değiştiren öbür oturumlar. */
+export type Cakisma = {
+  /** Dosyanın tam yolu (özgün yazım). */
+  dosya: string
+  /** Öbür oturumların satır anahtarları. */
+  oturumlar: string[]
+}
+
+/** Not, etiket ve sabitleme: satır anahtarına göre, $.store'da (oturumlar arası). */
+export type OturumNotu = {
+  /** Serbest not; içindeki #sözcükler etiket olarak çizilir. */
+  not?: string
+  /** Sabitlendiği an, epoch ms; sabit değilse yok. */
+  sabit?: number
+}
+
+/** Liste gruplaması. */
+export type GrupModu = 'yok' | 'tarih' | 'worktree' | 'hesap'
+
+/** Tarih grupları (yerel saate göre). */
+export type TarihGrubu = 'bugun' | 'dun' | 'buHafta' | 'buAy' | 'eski'
+
+/** Bildirim: sesli, sessiz ya da kapalı. Yalnız terminal oturumları için (masaüstünü uygulama zaten bildirir). */
+export type BildirimModu = 'sesli' | 'sessiz' | 'kapali'
 
 /** Taramanın son sonucu. */
 export type OturumListesi = {
@@ -122,6 +155,20 @@ declare module 'claude-code' {
       kucuk: boolean
       /** Sabit yazıların dili: Claude'un arayüz dilinden (oturum başında, panel açılınca ve taramada). */
       dil: Dil
+      /** Satır anahtarı → not ve sabitleme. $.store'da da tutulur. */
+      notlar: Record<string, OturumNotu>
+      /** Satır anahtarı → gizlendiği andaki son etkinlik; sonra yeni etkinlik olursa satır geri gelir. $.store'da da. */
+      gizlenenler: Record<string, number>
+      /** Gizlenenler listede (soluk) gösterilsin mi. */
+      gizlenenleriGoster: boolean
+      /** Not düzenlenen satırın anahtarı; düzenleme yoksa boş. */
+      duzenlenenNot: string
+      /** Gruplama; $.store'da da tutulur. */
+      grupModu: GrupModu
+      /** Kapalı grup başlıkları (`<mod>:<grup>`). */
+      kapaliGruplar: string[]
+      /** Bildirim; $.store'da da tutulur. */
+      bildirimModu: BildirimModu
     }
   }
 }

@@ -7,7 +7,17 @@
 // Tipli sözlük: bir dilde eksik anahtar derlemede hata verir. tr ve en dışındaki çeviriler gözden
 // geçirilmedi.
 
-import type { AyrintiKodu, Dil, HataKodu, OturumDurumu, OturumFiltresi, OturumKaynagi } from '../types'
+import type {
+  AyrintiKodu,
+  BildirimModu,
+  Dil,
+  GrupModu,
+  HataKodu,
+  OturumDurumu,
+  OturumFiltresi,
+  OturumKaynagi,
+  TarihGrubu,
+} from '../types'
 
 type Zaman = {
   az: string
@@ -18,7 +28,7 @@ type Zaman = {
   yil: (n: number) => string
 }
 
-export type Metinler = {
+type TemelMetinler = {
   oturumlar: string
   cubuguKapat: string
   cubuguGoster: string
@@ -69,7 +79,7 @@ export type Metinler = {
   }
 }
 
-const en: Metinler = {
+const en: TemelMetinler = {
   oturumlar: 'Sessions',
   cubuguKapat: 'Close toolbar',
   cubuguGoster: 'Show Sessions toolbar',
@@ -143,7 +153,7 @@ const en: Metinler = {
   },
 }
 
-const tr: Metinler = {
+const tr: TemelMetinler = {
   oturumlar: 'Oturumlar',
   cubuguKapat: 'Araç çubuğunu kapat',
   cubuguGoster: 'Oturumlar çubuğunu göster',
@@ -221,7 +231,7 @@ const tr: Metinler = {
   },
 }
 
-const de: Metinler = {
+const de: TemelMetinler = {
   oturumlar: 'Sitzungen',
   cubuguKapat: 'Symbolleiste schließen',
   cubuguGoster: 'Sitzungsleiste anzeigen',
@@ -295,7 +305,7 @@ const de: Metinler = {
   },
 }
 
-const fr: Metinler = {
+const fr: TemelMetinler = {
   oturumlar: 'Sessions',
   cubuguKapat: 'Fermer la barre',
   cubuguGoster: 'Afficher la barre des sessions',
@@ -369,7 +379,7 @@ const fr: Metinler = {
   },
 }
 
-const es: Metinler = {
+const es: TemelMetinler = {
   oturumlar: 'Sesiones',
   cubuguKapat: 'Cerrar barra',
   cubuguGoster: 'Mostrar barra de sesiones',
@@ -443,7 +453,7 @@ const es: Metinler = {
   },
 }
 
-const it: Metinler = {
+const it: TemelMetinler = {
   oturumlar: 'Sessioni',
   cubuguKapat: 'Chiudi barra',
   cubuguGoster: 'Mostra barra delle sessioni',
@@ -517,7 +527,7 @@ const it: Metinler = {
   },
 }
 
-const pt: Metinler = {
+const pt: TemelMetinler = {
   oturumlar: 'Sessões',
   cubuguKapat: 'Fechar barra',
   cubuguGoster: 'Mostrar barra de sessões',
@@ -591,7 +601,7 @@ const pt: Metinler = {
   },
 }
 
-const nl: Metinler = {
+const nl: TemelMetinler = {
   oturumlar: 'Sessies',
   cubuguKapat: 'Werkbalk sluiten',
   cubuguGoster: 'Sessiebalk tonen',
@@ -665,7 +675,7 @@ const nl: Metinler = {
   },
 }
 
-const ru: Metinler = {
+const ru: TemelMetinler = {
   oturumlar: 'Сеансы',
   cubuguKapat: 'Закрыть панель',
   cubuguGoster: 'Показать панель сеансов',
@@ -739,7 +749,7 @@ const ru: Metinler = {
   },
 }
 
-const uk: Metinler = {
+const uk: TemelMetinler = {
   oturumlar: 'Сеанси',
   cubuguKapat: 'Закрити панель',
   cubuguGoster: 'Показати панель сеансів',
@@ -813,7 +823,7 @@ const uk: Metinler = {
   },
 }
 
-const ja: Metinler = {
+const ja: TemelMetinler = {
   oturumlar: 'セッション',
   cubuguKapat: 'ツールバーを閉じる',
   cubuguGoster: 'セッションバーを表示',
@@ -887,7 +897,7 @@ const ja: Metinler = {
   },
 }
 
-const ko: Metinler = {
+const ko: TemelMetinler = {
   oturumlar: '세션',
   cubuguKapat: '도구 모음 닫기',
   cubuguGoster: '세션 막대 표시',
@@ -961,7 +971,7 @@ const ko: Metinler = {
   },
 }
 
-const zhHans: Metinler = {
+const zhHans: TemelMetinler = {
   oturumlar: '会话',
   cubuguKapat: '关闭工具栏',
   cubuguGoster: '显示会话栏',
@@ -1035,7 +1045,7 @@ const zhHans: Metinler = {
   },
 }
 
-const zhHant: Metinler = {
+const zhHant: TemelMetinler = {
   oturumlar: '工作階段',
   cubuguKapat: '關閉工具列',
   cubuguGoster: '顯示工作階段列',
@@ -1109,7 +1119,7 @@ const zhHant: Metinler = {
   },
 }
 
-const hi: Metinler = {
+const hi: TemelMetinler = {
   oturumlar: 'सत्र',
   cubuguKapat: 'टूलबार बंद करें',
   cubuguGoster: 'सत्र बार दिखाएँ',
@@ -1183,7 +1193,7 @@ const hi: Metinler = {
   },
 }
 
-const id: Metinler = {
+const id: TemelMetinler = {
   oturumlar: 'Sesi',
   cubuguKapat: 'Tutup bilah alat',
   cubuguGoster: 'Tampilkan bilah sesi',
@@ -1257,7 +1267,600 @@ const id: Metinler = {
   },
 }
 
-export const METINLER: Record<Dil, Metinler> = {
+// ---------------------------------------------------------------- 0.4 eklemeleri
+// Bildirim, takılan oturum, çakışma, sabitleme/not/gizleme, gruplama ve komut yazıları. Temel yazıların
+// üstüne biner (aramaIpucu burada kısaltıldı).
+
+type EkMetinler = {
+  aramaIpucu: string
+  /** Durum satırının parçaları; sıfır olanlar yazılmaz. */
+  durumSatiri: {
+    calisan: (n: number) => string
+    onay: (n: number) => string
+    takilan: (n: number) => string
+    cakisma: (n: number) => string
+  }
+  takildi: string
+  /** Süre (önce/sonra eki olmadan). */
+  sure: { dk: (n: number) => string; sa: (n: number) => string; gun: (n: number) => string }
+  /** Çakışma satırı: dosyalar ve öbür oturumların adları. */
+  cakisma: (dosyalar: string, oturumlar: string) => string
+  sabitle: string
+  sabitlemeyiKaldir: string
+  sabitlenenler: string
+  notEkle: string
+  notIpucu: string
+  gizle: string
+  goster: string
+  tamamlananlariGizle: string
+  gizlenenleriGoster: (n: number) => string
+  gizlenenleriSakla: (n: number) => string
+  grupla: string
+  grupModu: Record<GrupModu, string>
+  tarihGrubu: Record<TarihGrubu, string>
+  anaKlasor: string
+  hesapYok: string
+  bildirimModu: Record<BildirimModu, string>
+  /** Bildirimlerin kapsamı (düğmenin erişilebilir adına eklenir). */
+  bildirimKapsami: string
+  komutAciklamasi: string
+  komutAcildi: string
+  komutKapandi: string
+  /** Bildirim metinleri: oturum adıyla. */
+  bitti: (ad: string) => string
+  onayBekliyor: (ad: string) => string
+}
+
+export type Metinler = TemelMetinler & EkMetinler
+
+const EK: Record<Dil, EkMetinler> = {
+  en: {
+    aramaIpucu: 'Search: title, status, account, note…',
+    durumSatiri: {
+      calisan: n => `${n} running`,
+      onay: n => `${n} awaiting approval`,
+      takilan: n => `${n} stuck`,
+      cakisma: n => `${n} conflicting file${n === 1 ? '' : 's'}`,
+    },
+    takildi: 'Stuck',
+    sure: { dk: n => `${n} min`, sa: n => `${n} h`, gun: n => `${n} d` },
+    cakisma: (d, o) => `⚠ ${d} · also edited by: ${o}`,
+    sabitle: 'Pin',
+    sabitlemeyiKaldir: 'Unpin',
+    sabitlenenler: 'Pinned',
+    notEkle: 'Add note',
+    notIpucu: 'Note; #tags work too (leave empty to delete)',
+    gizle: 'Hide from list',
+    goster: 'Show in list',
+    tamamlananlariGizle: 'Hide finished',
+    gizlenenleriGoster: n => `Show hidden (${n})`,
+    gizlenenleriSakla: n => `Stop showing hidden (${n})`,
+    grupla: 'Group:',
+    grupModu: { yok: 'None', tarih: 'Date', worktree: 'Worktree', hesap: 'Account' },
+    tarihGrubu: { bugun: 'Today', dun: 'Yesterday', buHafta: 'This week', buAy: 'This month', eski: 'Older' },
+    anaKlasor: 'Main folder',
+    hesapYok: 'Unknown account',
+    bildirimModu: { sesli: 'Alerts: sound', sessiz: 'Alerts: silent', kapali: 'Alerts: off' },
+    bildirimKapsami: 'terminal sessions only; the app notifies for desktop sessions itself',
+    komutAciklamasi: 'Opens or closes the Sessions panel',
+    komutAcildi: 'Sessions panel opened.',
+    komutKapandi: 'Sessions panel closed.',
+    bitti: a => `✓ ${a} finished`,
+    onayBekliyor: a => `⌛ ${a} is waiting for approval`,
+  },
+  tr: {
+    aramaIpucu: 'Ara: başlık, durum, hesap, not…',
+    durumSatiri: {
+      calisan: n => `${n} çalışıyor`,
+      onay: n => `${n} onay bekliyor`,
+      takilan: n => `${n} takıldı`,
+      cakisma: n => `${n} dosyada çakışma`,
+    },
+    takildi: 'Takıldı',
+    sure: { dk: n => `${n} dk`, sa: n => `${n} sa`, gun: n => `${n} gün` },
+    cakisma: (d, o) => `⚠ ${d} · başka oturum da değiştirdi: ${o}`,
+    sabitle: 'Sabitle',
+    sabitlemeyiKaldir: 'Sabitlemeyi kaldır',
+    sabitlenenler: 'Sabitlenenler',
+    notEkle: 'Not ekle',
+    notIpucu: 'Not; #etiket de yazılabilir (boş bırakılırsa silinir)',
+    gizle: 'Listeden gizle',
+    goster: 'Listede göster',
+    tamamlananlariGizle: 'Tamamlananları gizle',
+    gizlenenleriGoster: n => `Gizlenenleri göster (${n})`,
+    gizlenenleriSakla: n => `Gizlenenleri sakla (${n})`,
+    grupla: 'Grupla:',
+    grupModu: { yok: 'Yok', tarih: 'Tarih', worktree: 'Worktree', hesap: 'Hesap' },
+    tarihGrubu: { bugun: 'Bugün', dun: 'Dün', buHafta: 'Bu hafta', buAy: 'Bu ay', eski: 'Daha eski' },
+    anaKlasor: 'Ana klasör',
+    hesapYok: 'Hesap bilinmiyor',
+    bildirimModu: { sesli: 'Bildirim: sesli', sessiz: 'Bildirim: sessiz', kapali: 'Bildirim: kapalı' },
+    bildirimKapsami: 'yalnız terminal oturumları; masaüstü oturumlarını uygulama kendisi bildirir',
+    komutAciklamasi: 'Oturumlar panelini açar ya da kapatır',
+    komutAcildi: 'Oturumlar paneli açıldı.',
+    komutKapandi: 'Oturumlar paneli kapandı.',
+    bitti: a => `✓ ${a} bitti`,
+    onayBekliyor: a => `⌛ ${a} onay bekliyor`,
+  },
+  de: {
+    aramaIpucu: 'Suchen: Titel, Status, Konto, Notiz…',
+    durumSatiri: {
+      calisan: n => `${n} aktiv`,
+      onay: n => `${n} ${n === 1 ? 'wartet' : 'warten'} auf Freigabe`,
+      takilan: n => `${n} ${n === 1 ? 'hängt' : 'hängen'} fest`,
+      cakisma: n => `${n} ${n === 1 ? 'Dateikonflikt' : 'Dateikonflikte'}`,
+    },
+    takildi: 'Hängt fest',
+    sure: { dk: n => `${n} Min.`, sa: n => `${n} Std.`, gun: n => `${n} T.` },
+    cakisma: (d, o) => `⚠ ${d} · auch bearbeitet von: ${o}`,
+    sabitle: 'Anheften',
+    sabitlemeyiKaldir: 'Lösen',
+    sabitlenenler: 'Angeheftet',
+    notEkle: 'Notiz hinzufügen',
+    notIpucu: 'Notiz; #Tags möglich (leer lassen zum Löschen)',
+    gizle: 'Aus der Liste ausblenden',
+    goster: 'In der Liste zeigen',
+    tamamlananlariGizle: 'Abgeschlossene ausblenden',
+    gizlenenleriGoster: n => `Ausgeblendete zeigen (${n})`,
+    gizlenenleriSakla: n => `Ausgeblendete verbergen (${n})`,
+    grupla: 'Gruppieren:',
+    grupModu: { yok: 'Keine', tarih: 'Datum', worktree: 'Worktree', hesap: 'Konto' },
+    tarihGrubu: { bugun: 'Heute', dun: 'Gestern', buHafta: 'Diese Woche', buAy: 'Dieser Monat', eski: 'Älter' },
+    anaKlasor: 'Hauptordner',
+    hesapYok: 'Unbekanntes Konto',
+    bildirimModu: { sesli: 'Hinweise: mit Ton', sessiz: 'Hinweise: lautlos', kapali: 'Hinweise: aus' },
+    bildirimKapsami: 'nur Terminal-Sitzungen; Desktop-Sitzungen meldet die App selbst',
+    komutAciklamasi: 'Öffnet oder schließt den Sitzungsbereich',
+    komutAcildi: 'Sitzungsbereich geöffnet.',
+    komutKapandi: 'Sitzungsbereich geschlossen.',
+    bitti: a => `✓ ${a} ist fertig`,
+    onayBekliyor: a => `⌛ ${a} wartet auf Freigabe`,
+  },
+  fr: {
+    aramaIpucu: 'Rechercher : titre, statut, compte, note…',
+    durumSatiri: {
+      calisan: n => `${n} en cours`,
+      onay: n => `${n} en attente d’approbation`,
+      takilan: n => `${n} ${n > 1 ? 'bloquées' : 'bloquée'}`,
+      cakisma: n => `${n} ${n > 1 ? 'fichiers en conflit' : 'fichier en conflit'}`,
+    },
+    takildi: 'Bloquée',
+    sure: { dk: n => `${n} min`, sa: n => `${n} h`, gun: n => `${n} j` },
+    cakisma: (d, o) => `⚠ ${d} · aussi modifié par : ${o}`,
+    sabitle: 'Épingler',
+    sabitlemeyiKaldir: 'Désépingler',
+    sabitlenenler: 'Épinglées',
+    notEkle: 'Ajouter une note',
+    notIpucu: 'Note ; #étiquettes possibles (vide pour supprimer)',
+    gizle: 'Masquer de la liste',
+    goster: 'Afficher dans la liste',
+    tamamlananlariGizle: 'Masquer les terminées',
+    gizlenenleriGoster: n => `Afficher les masquées (${n})`,
+    gizlenenleriSakla: n => `Cacher les masquées (${n})`,
+    grupla: 'Grouper :',
+    grupModu: { yok: 'Aucun', tarih: 'Date', worktree: 'Worktree', hesap: 'Compte' },
+    tarihGrubu: { bugun: 'Aujourd’hui', dun: 'Hier', buHafta: 'Cette semaine', buAy: 'Ce mois-ci', eski: 'Plus ancien' },
+    anaKlasor: 'Dossier principal',
+    hesapYok: 'Compte inconnu',
+    bildirimModu: { sesli: 'Alertes : son', sessiz: 'Alertes : silencieuses', kapali: 'Alertes : désactivées' },
+    bildirimKapsami: 'sessions du terminal uniquement ; l’application signale elle-même les sessions du bureau',
+    komutAciklamasi: 'Ouvre ou ferme le panneau des sessions',
+    komutAcildi: 'Panneau des sessions ouvert.',
+    komutKapandi: 'Panneau des sessions fermé.',
+    bitti: a => `✓ ${a} est terminée`,
+    onayBekliyor: a => `⌛ ${a} attend une approbation`,
+  },
+  es: {
+    aramaIpucu: 'Buscar: título, estado, cuenta, nota…',
+    durumSatiri: {
+      calisan: n => `${n} en curso`,
+      onay: n => `${n} esperando aprobación`,
+      takilan: n => `${n} ${n === 1 ? 'atascada' : 'atascadas'}`,
+      cakisma: n => `${n} ${n === 1 ? 'archivo en conflicto' : 'archivos en conflicto'}`,
+    },
+    takildi: 'Atascada',
+    sure: { dk: n => `${n} min`, sa: n => `${n} h`, gun: n => `${n} d` },
+    cakisma: (d, o) => `⚠ ${d} · también editado por: ${o}`,
+    sabitle: 'Fijar',
+    sabitlemeyiKaldir: 'Desfijar',
+    sabitlenenler: 'Fijadas',
+    notEkle: 'Añadir nota',
+    notIpucu: 'Nota; también #etiquetas (vacío para borrar)',
+    gizle: 'Ocultar de la lista',
+    goster: 'Mostrar en la lista',
+    tamamlananlariGizle: 'Ocultar terminadas',
+    gizlenenleriGoster: n => `Mostrar ocultas (${n})`,
+    gizlenenleriSakla: n => `Dejar de mostrar ocultas (${n})`,
+    grupla: 'Agrupar:',
+    grupModu: { yok: 'Ninguno', tarih: 'Fecha', worktree: 'Worktree', hesap: 'Cuenta' },
+    tarihGrubu: { bugun: 'Hoy', dun: 'Ayer', buHafta: 'Esta semana', buAy: 'Este mes', eski: 'Más antiguas' },
+    anaKlasor: 'Carpeta principal',
+    hesapYok: 'Cuenta desconocida',
+    bildirimModu: { sesli: 'Avisos: con sonido', sessiz: 'Avisos: silenciosos', kapali: 'Avisos: desactivados' },
+    bildirimKapsami: 'solo sesiones de terminal; la app avisa ella misma de las de escritorio',
+    komutAciklamasi: 'Abre o cierra el panel de sesiones',
+    komutAcildi: 'Panel de sesiones abierto.',
+    komutKapandi: 'Panel de sesiones cerrado.',
+    bitti: a => `✓ ${a} terminó`,
+    onayBekliyor: a => `⌛ ${a} espera aprobación`,
+  },
+  it: {
+    aramaIpucu: 'Cerca: titolo, stato, account, nota…',
+    durumSatiri: {
+      calisan: n => `${n} in corso`,
+      onay: n => `${n} in attesa di approvazione`,
+      takilan: n => `${n} ${n === 1 ? 'bloccata' : 'bloccate'}`,
+      cakisma: n => `${n} file in conflitto`,
+    },
+    takildi: 'Bloccata',
+    sure: { dk: n => `${n} min`, sa: n => `${n} h`, gun: n => `${n} g` },
+    cakisma: (d, o) => `⚠ ${d} · modificato anche da: ${o}`,
+    sabitle: 'Fissa in alto',
+    sabitlemeyiKaldir: 'Rimuovi dall’alto',
+    sabitlenenler: 'Fissate in alto',
+    notEkle: 'Aggiungi nota',
+    notIpucu: 'Nota; anche #etichette (vuoto per eliminare)',
+    gizle: 'Nascondi dall’elenco',
+    goster: 'Mostra nell’elenco',
+    tamamlananlariGizle: 'Nascondi completate',
+    gizlenenleriGoster: n => `Mostra nascoste (${n})`,
+    gizlenenleriSakla: n => `Non mostrare nascoste (${n})`,
+    grupla: 'Raggruppa:',
+    grupModu: { yok: 'Nessuno', tarih: 'Data', worktree: 'Worktree', hesap: 'Account' },
+    tarihGrubu: { bugun: 'Oggi', dun: 'Ieri', buHafta: 'Questa settimana', buAy: 'Questo mese', eski: 'Più vecchie' },
+    anaKlasor: 'Cartella principale',
+    hesapYok: 'Account sconosciuto',
+    bildirimModu: { sesli: 'Avvisi: con suono', sessiz: 'Avvisi: silenziosi', kapali: 'Avvisi: disattivati' },
+    bildirimKapsami: 'solo sessioni del terminale; l’app avvisa da sé per quelle desktop',
+    komutAciklamasi: 'Apre o chiude il pannello delle sessioni',
+    komutAcildi: 'Pannello delle sessioni aperto.',
+    komutKapandi: 'Pannello delle sessioni chiuso.',
+    bitti: a => `✓ ${a} ha finito`,
+    onayBekliyor: a => `⌛ ${a} attende approvazione`,
+  },
+  pt: {
+    aramaIpucu: 'Pesquisar: título, status, conta, nota…',
+    durumSatiri: {
+      calisan: n => `${n} em andamento`,
+      onay: n => `${n} aguardando aprovação`,
+      takilan: n => `${n} ${n === 1 ? 'travada' : 'travadas'}`,
+      cakisma: n => `${n} ${n === 1 ? 'arquivo em conflito' : 'arquivos em conflito'}`,
+    },
+    takildi: 'Travada',
+    sure: { dk: n => `${n} min`, sa: n => `${n} h`, gun: n => `${n} d` },
+    cakisma: (d, o) => `⚠ ${d} · também editado por: ${o}`,
+    sabitle: 'Fixar',
+    sabitlemeyiKaldir: 'Desafixar',
+    sabitlenenler: 'Fixadas',
+    notEkle: 'Adicionar nota',
+    notIpucu: 'Nota; #tags também (vazio para apagar)',
+    gizle: 'Ocultar da lista',
+    goster: 'Mostrar na lista',
+    tamamlananlariGizle: 'Ocultar concluídas',
+    gizlenenleriGoster: n => `Mostrar ocultas (${n})`,
+    gizlenenleriSakla: n => `Parar de mostrar ocultas (${n})`,
+    grupla: 'Agrupar:',
+    grupModu: { yok: 'Nenhum', tarih: 'Data', worktree: 'Worktree', hesap: 'Conta' },
+    tarihGrubu: { bugun: 'Hoje', dun: 'Ontem', buHafta: 'Esta semana', buAy: 'Este mês', eski: 'Mais antigas' },
+    anaKlasor: 'Pasta principal',
+    hesapYok: 'Conta desconhecida',
+    bildirimModu: { sesli: 'Alertas: com som', sessiz: 'Alertas: silenciosos', kapali: 'Alertas: desativados' },
+    bildirimKapsami: 'só sessões do terminal; o app avisa sozinho sobre as do desktop',
+    komutAciklamasi: 'Abre ou fecha o painel de sessões',
+    komutAcildi: 'Painel de sessões aberto.',
+    komutKapandi: 'Painel de sessões fechado.',
+    bitti: a => `✓ ${a} terminou`,
+    onayBekliyor: a => `⌛ ${a} aguarda aprovação`,
+  },
+  nl: {
+    aramaIpucu: 'Zoeken: titel, status, account, notitie…',
+    durumSatiri: {
+      calisan: n => `${n} actief`,
+      onay: n => `${n} ${n === 1 ? 'wacht' : 'wachten'} op goedkeuring`,
+      takilan: n => `${n} vastgelopen`,
+      cakisma: n => `${n} ${n === 1 ? 'bestandsconflict' : 'bestandsconflicten'}`,
+    },
+    takildi: 'Vastgelopen',
+    sure: { dk: n => `${n} min`, sa: n => `${n} u`, gun: n => `${n} d` },
+    cakisma: (d, o) => `⚠ ${d} · ook bewerkt door: ${o}`,
+    sabitle: 'Vastzetten',
+    sabitlemeyiKaldir: 'Losmaken',
+    sabitlenenler: 'Vastgezet',
+    notEkle: 'Notitie toevoegen',
+    notIpucu: 'Notitie; #tags kan ook (leeg om te wissen)',
+    gizle: 'Verbergen in lijst',
+    goster: 'Tonen in lijst',
+    tamamlananlariGizle: 'Voltooide verbergen',
+    gizlenenleriGoster: n => `Verborgen tonen (${n})`,
+    gizlenenleriSakla: n => `Verborgen niet tonen (${n})`,
+    grupla: 'Groeperen:',
+    grupModu: { yok: 'Geen', tarih: 'Datum', worktree: 'Worktree', hesap: 'Account' },
+    tarihGrubu: { bugun: 'Vandaag', dun: 'Gisteren', buHafta: 'Deze week', buAy: 'Deze maand', eski: 'Ouder' },
+    anaKlasor: 'Hoofdmap',
+    hesapYok: 'Onbekend account',
+    bildirimModu: { sesli: 'Meldingen: met geluid', sessiz: 'Meldingen: stil', kapali: 'Meldingen: uit' },
+    bildirimKapsami: 'alleen terminalsessies; desktopsessies meldt de app zelf',
+    komutAciklamasi: 'Opent of sluit het sessiepaneel',
+    komutAcildi: 'Sessiepaneel geopend.',
+    komutKapandi: 'Sessiepaneel gesloten.',
+    bitti: a => `✓ ${a} is klaar`,
+    onayBekliyor: a => `⌛ ${a} wacht op goedkeuring`,
+  },
+  ru: {
+    aramaIpucu: 'Поиск: название, статус, аккаунт, заметка…',
+    durumSatiri: {
+      calisan: n => `выполняются: ${n}`,
+      onay: n => `ждут одобрения: ${n}`,
+      takilan: n => `зависли: ${n}`,
+      cakisma: n => `конфликты файлов: ${n}`,
+    },
+    takildi: 'Завис',
+    sure: { dk: n => `${n} мин`, sa: n => `${n} ч`, gun: n => `${n} дн.` },
+    cakisma: (d, o) => `⚠ ${d} · также изменял: ${o}`,
+    sabitle: 'Закрепить',
+    sabitlemeyiKaldir: 'Открепить',
+    sabitlenenler: 'Закреплённые',
+    notEkle: 'Добавить заметку',
+    notIpucu: 'Заметка; можно #теги (пусто — удалить)',
+    gizle: 'Скрыть из списка',
+    goster: 'Показать в списке',
+    tamamlananlariGizle: 'Скрыть завершённые',
+    gizlenenleriGoster: n => `Показать скрытые (${n})`,
+    gizlenenleriSakla: n => `Не показывать скрытые (${n})`,
+    grupla: 'Группировка:',
+    grupModu: { yok: 'Нет', tarih: 'Дата', worktree: 'Worktree', hesap: 'Аккаунт' },
+    tarihGrubu: { bugun: 'Сегодня', dun: 'Вчера', buHafta: 'На этой неделе', buAy: 'В этом месяце', eski: 'Ранее' },
+    anaKlasor: 'Основная папка',
+    hesapYok: 'Аккаунт неизвестен',
+    bildirimModu: { sesli: 'Уведомления: со звуком', sessiz: 'Уведомления: без звука', kapali: 'Уведомления: выкл.' },
+    bildirimKapsami: 'только сеансы терминала; о сеансах приложения уведомляет само приложение',
+    komutAciklamasi: 'Открывает или закрывает панель сеансов',
+    komutAcildi: 'Панель сеансов открыта.',
+    komutKapandi: 'Панель сеансов закрыта.',
+    bitti: a => `✓ ${a}: готово`,
+    onayBekliyor: a => `⌛ ${a}: ждёт одобрения`,
+  },
+  uk: {
+    aramaIpucu: 'Пошук: назва, статус, акаунт, нотатка…',
+    durumSatiri: {
+      calisan: n => `виконуються: ${n}`,
+      onay: n => `чекають схвалення: ${n}`,
+      takilan: n => `зависли: ${n}`,
+      cakisma: n => `конфлікти файлів: ${n}`,
+    },
+    takildi: 'Завис',
+    sure: { dk: n => `${n} хв`, sa: n => `${n} год`, gun: n => `${n} дн.` },
+    cakisma: (d, o) => `⚠ ${d} · також змінював: ${o}`,
+    sabitle: 'Закріпити',
+    sabitlemeyiKaldir: 'Відкріпити',
+    sabitlenenler: 'Закріплені',
+    notEkle: 'Додати нотатку',
+    notIpucu: 'Нотатка; можна #теги (порожньо — видалити)',
+    gizle: 'Сховати зі списку',
+    goster: 'Показати у списку',
+    tamamlananlariGizle: 'Сховати завершені',
+    gizlenenleriGoster: n => `Показати сховані (${n})`,
+    gizlenenleriSakla: n => `Не показувати сховані (${n})`,
+    grupla: 'Групування:',
+    grupModu: { yok: 'Немає', tarih: 'Дата', worktree: 'Worktree', hesap: 'Акаунт' },
+    tarihGrubu: { bugun: 'Сьогодні', dun: 'Учора', buHafta: 'Цього тижня', buAy: 'Цього місяця', eski: 'Раніше' },
+    anaKlasor: 'Основна тека',
+    hesapYok: 'Акаунт невідомий',
+    bildirimModu: { sesli: 'Сповіщення: зі звуком', sessiz: 'Сповіщення: без звуку', kapali: 'Сповіщення: вимк.' },
+    bildirimKapsami: 'лише сеанси терміналу; про сеанси застосунку сповіщає сам застосунок',
+    komutAciklamasi: 'Відкриває або закриває панель сеансів',
+    komutAcildi: 'Панель сеансів відкрито.',
+    komutKapandi: 'Панель сеансів закрито.',
+    bitti: a => `✓ ${a}: готово`,
+    onayBekliyor: a => `⌛ ${a}: чекає на схвалення`,
+  },
+  ja: {
+    aramaIpucu: '検索: タイトル、状態、アカウント、メモ…',
+    durumSatiri: {
+      calisan: n => `実行中 ${n}`,
+      onay: n => `承認待ち ${n}`,
+      takilan: n => `停滞 ${n}`,
+      cakisma: n => `ファイル競合 ${n}`,
+    },
+    takildi: '停滞',
+    sure: { dk: n => `${n} 分`, sa: n => `${n} 時間`, gun: n => `${n} 日` },
+    cakisma: (d, o) => `⚠ ${d} · 他のセッションも編集: ${o}`,
+    sabitle: 'ピン留め',
+    sabitlemeyiKaldir: 'ピン留めを外す',
+    sabitlenenler: 'ピン留め',
+    notEkle: 'メモを追加',
+    notIpucu: 'メモ（#タグも可。空欄で削除）',
+    gizle: 'リストから隠す',
+    goster: 'リストに表示',
+    tamamlananlariGizle: '完了を隠す',
+    gizlenenleriGoster: n => `非表示を表示（${n}）`,
+    gizlenenleriSakla: n => `非表示を隠す（${n}）`,
+    grupla: 'グループ:',
+    grupModu: { yok: 'なし', tarih: '日付', worktree: 'worktree', hesap: 'アカウント' },
+    tarihGrubu: { bugun: '今日', dun: '昨日', buHafta: '今週', buAy: '今月', eski: 'それ以前' },
+    anaKlasor: 'メインフォルダー',
+    hesapYok: '不明なアカウント',
+    bildirimModu: { sesli: '通知: 音あり', sessiz: '通知: 音なし', kapali: '通知: オフ' },
+    bildirimKapsami: 'ターミナルのセッションのみ（デスクトップはアプリ自身が通知）',
+    komutAciklamasi: 'セッションパネルを開閉します',
+    komutAcildi: 'セッションパネルを開きました。',
+    komutKapandi: 'セッションパネルを閉じました。',
+    bitti: a => `✓ ${a} が完了しました`,
+    onayBekliyor: a => `⌛ ${a} が承認を待っています`,
+  },
+  ko: {
+    aramaIpucu: '검색: 제목, 상태, 계정, 메모…',
+    durumSatiri: {
+      calisan: n => `실행 중 ${n}`,
+      onay: n => `승인 대기 ${n}`,
+      takilan: n => `멈춤 ${n}`,
+      cakisma: n => `파일 충돌 ${n}`,
+    },
+    takildi: '멈춤',
+    sure: { dk: n => `${n}분`, sa: n => `${n}시간`, gun: n => `${n}일` },
+    cakisma: (d, o) => `⚠ ${d} · 다른 세션도 수정: ${o}`,
+    sabitle: '고정',
+    sabitlemeyiKaldir: '고정 해제',
+    sabitlenenler: '고정됨',
+    notEkle: '메모 추가',
+    notIpucu: '메모 (#태그 가능, 비우면 삭제)',
+    gizle: '목록에서 숨기기',
+    goster: '목록에 표시',
+    tamamlananlariGizle: '완료 숨기기',
+    gizlenenleriGoster: n => `숨긴 항목 보기 (${n})`,
+    gizlenenleriSakla: n => `숨긴 항목 감추기 (${n})`,
+    grupla: '그룹:',
+    grupModu: { yok: '없음', tarih: '날짜', worktree: 'worktree', hesap: '계정' },
+    tarihGrubu: { bugun: '오늘', dun: '어제', buHafta: '이번 주', buAy: '이번 달', eski: '이전' },
+    anaKlasor: '기본 폴더',
+    hesapYok: '알 수 없는 계정',
+    bildirimModu: { sesli: '알림: 소리', sessiz: '알림: 무음', kapali: '알림: 끔' },
+    bildirimKapsami: '터미널 세션만 (데스크톱 세션은 앱이 직접 알림)',
+    komutAciklamasi: '세션 패널을 열거나 닫습니다',
+    komutAcildi: '세션 패널을 열었습니다.',
+    komutKapandi: '세션 패널을 닫았습니다.',
+    bitti: a => `✓ ${a} 완료`,
+    onayBekliyor: a => `⌛ ${a} 승인 대기 중`,
+  },
+  'zh-Hans': {
+    aramaIpucu: '搜索：标题、状态、账户、备注…',
+    durumSatiri: {
+      calisan: n => `运行中 ${n}`,
+      onay: n => `等待批准 ${n}`,
+      takilan: n => `卡住 ${n}`,
+      cakisma: n => `文件冲突 ${n}`,
+    },
+    takildi: '卡住了',
+    sure: { dk: n => `${n} 分钟`, sa: n => `${n} 小时`, gun: n => `${n} 天` },
+    cakisma: (d, o) => `⚠ ${d} · 其他会话也修改了：${o}`,
+    sabitle: '置顶',
+    sabitlemeyiKaldir: '取消置顶',
+    sabitlenenler: '已置顶',
+    notEkle: '添加备注',
+    notIpucu: '备注（可用 #标签，留空则删除）',
+    gizle: '从列表隐藏',
+    goster: '在列表中显示',
+    tamamlananlariGizle: '隐藏已完成',
+    gizlenenleriGoster: n => `显示已隐藏（${n}）`,
+    gizlenenleriSakla: n => `不显示已隐藏（${n}）`,
+    grupla: '分组：',
+    grupModu: { yok: '无', tarih: '日期', worktree: 'worktree', hesap: '账户' },
+    tarihGrubu: { bugun: '今天', dun: '昨天', buHafta: '本周', buAy: '本月', eski: '更早' },
+    anaKlasor: '主文件夹',
+    hesapYok: '未知账户',
+    bildirimModu: { sesli: '通知：有声', sessiz: '通知：静音', kapali: '通知：关闭' },
+    bildirimKapsami: '仅终端会话（桌面会话由应用自身通知）',
+    komutAciklamasi: '打开或关闭会话面板',
+    komutAcildi: '已打开会话面板。',
+    komutKapandi: '已关闭会话面板。',
+    bitti: a => `✓ ${a} 已完成`,
+    onayBekliyor: a => `⌛ ${a} 正在等待批准`,
+  },
+  'zh-Hant': {
+    aramaIpucu: '搜尋：標題、狀態、帳戶、備註…',
+    durumSatiri: {
+      calisan: n => `執行中 ${n}`,
+      onay: n => `等待核准 ${n}`,
+      takilan: n => `卡住 ${n}`,
+      cakisma: n => `檔案衝突 ${n}`,
+    },
+    takildi: '卡住了',
+    sure: { dk: n => `${n} 分鐘`, sa: n => `${n} 小時`, gun: n => `${n} 天` },
+    cakisma: (d, o) => `⚠ ${d} · 其他工作階段也修改了：${o}`,
+    sabitle: '釘選',
+    sabitlemeyiKaldir: '取消釘選',
+    sabitlenenler: '已釘選',
+    notEkle: '新增備註',
+    notIpucu: '備註（可用 #標籤，留空則刪除）',
+    gizle: '從清單隱藏',
+    goster: '在清單中顯示',
+    tamamlananlariGizle: '隱藏已完成',
+    gizlenenleriGoster: n => `顯示已隱藏（${n}）`,
+    gizlenenleriSakla: n => `不顯示已隱藏（${n}）`,
+    grupla: '分組：',
+    grupModu: { yok: '無', tarih: '日期', worktree: 'worktree', hesap: '帳戶' },
+    tarihGrubu: { bugun: '今天', dun: '昨天', buHafta: '本週', buAy: '本月', eski: '更早' },
+    anaKlasor: '主資料夾',
+    hesapYok: '未知帳戶',
+    bildirimModu: { sesli: '通知：有聲', sessiz: '通知：靜音', kapali: '通知：關閉' },
+    bildirimKapsami: '僅終端機工作階段（桌面工作階段由應用程式自行通知）',
+    komutAciklamasi: '開啟或關閉工作階段面板',
+    komutAcildi: '已開啟工作階段面板。',
+    komutKapandi: '已關閉工作階段面板。',
+    bitti: a => `✓ ${a} 已完成`,
+    onayBekliyor: a => `⌛ ${a} 正在等待核准`,
+  },
+  hi: {
+    aramaIpucu: 'खोजें: शीर्षक, स्थिति, खाता, नोट…',
+    durumSatiri: {
+      calisan: n => `चल रहे ${n}`,
+      onay: n => `मंज़ूरी की प्रतीक्षा ${n}`,
+      takilan: n => `अटके ${n}`,
+      cakisma: n => `फ़ाइल टकराव ${n}`,
+    },
+    takildi: 'अटका हुआ',
+    sure: { dk: n => `${n} मिनट`, sa: n => `${n} घंटे`, gun: n => `${n} दिन` },
+    cakisma: (d, o) => `⚠ ${d} · इसे भी बदला: ${o}`,
+    sabitle: 'पिन करें',
+    sabitlemeyiKaldir: 'पिन हटाएँ',
+    sabitlenenler: 'पिन किए गए',
+    notEkle: 'नोट जोड़ें',
+    notIpucu: 'नोट; #टैग भी (हटाने के लिए खाली छोड़ें)',
+    gizle: 'सूची से छिपाएँ',
+    goster: 'सूची में दिखाएँ',
+    tamamlananlariGizle: 'पूरे हुए छिपाएँ',
+    gizlenenleriGoster: n => `छिपे हुए दिखाएँ (${n})`,
+    gizlenenleriSakla: n => `छिपे हुए न दिखाएँ (${n})`,
+    grupla: 'समूह:',
+    grupModu: { yok: 'कोई नहीं', tarih: 'तारीख', worktree: 'worktree', hesap: 'खाता' },
+    tarihGrubu: { bugun: 'आज', dun: 'कल', buHafta: 'इस सप्ताह', buAy: 'इस महीने', eski: 'पुराने' },
+    anaKlasor: 'मुख्य फ़ोल्डर',
+    hesapYok: 'अज्ञात खाता',
+    bildirimModu: { sesli: 'सूचना: आवाज़ के साथ', sessiz: 'सूचना: बिना आवाज़', kapali: 'सूचना: बंद' },
+    bildirimKapsami: 'केवल टर्मिनल सत्र; डेस्कटॉप सत्रों की सूचना ऐप खुद देता है',
+    komutAciklamasi: 'सत्र पैनल खोलता या बंद करता है',
+    komutAcildi: 'सत्र पैनल खुल गया।',
+    komutKapandi: 'सत्र पैनल बंद हो गया।',
+    bitti: a => `✓ ${a} पूरा हुआ`,
+    onayBekliyor: a => `⌛ ${a} मंज़ूरी की प्रतीक्षा में`,
+  },
+  id: {
+    aramaIpucu: 'Cari: judul, status, akun, catatan…',
+    durumSatiri: {
+      calisan: n => `${n} berjalan`,
+      onay: n => `${n} menunggu persetujuan`,
+      takilan: n => `${n} macet`,
+      cakisma: n => `${n} file bentrok`,
+    },
+    takildi: 'Macet',
+    sure: { dk: n => `${n} mnt`, sa: n => `${n} jam`, gun: n => `${n} hr` },
+    cakisma: (d, o) => `⚠ ${d} · juga diubah oleh: ${o}`,
+    sabitle: 'Sematkan',
+    sabitlemeyiKaldir: 'Lepas sematan',
+    sabitlenenler: 'Disematkan',
+    notEkle: 'Tambah catatan',
+    notIpucu: 'Catatan; bisa #tag (kosongkan untuk hapus)',
+    gizle: 'Sembunyikan dari daftar',
+    goster: 'Tampilkan di daftar',
+    tamamlananlariGizle: 'Sembunyikan yang selesai',
+    gizlenenleriGoster: n => `Tampilkan tersembunyi (${n})`,
+    gizlenenleriSakla: n => `Jangan tampilkan tersembunyi (${n})`,
+    grupla: 'Kelompokkan:',
+    grupModu: { yok: 'Tidak ada', tarih: 'Tanggal', worktree: 'Worktree', hesap: 'Akun' },
+    tarihGrubu: { bugun: 'Hari ini', dun: 'Kemarin', buHafta: 'Minggu ini', buAy: 'Bulan ini', eski: 'Lebih lama' },
+    anaKlasor: 'Folder utama',
+    hesapYok: 'Akun tidak diketahui',
+    bildirimModu: { sesli: 'Notifikasi: bersuara', sessiz: 'Notifikasi: senyap', kapali: 'Notifikasi: mati' },
+    bildirimKapsami: 'hanya sesi terminal; aplikasi sendiri memberi tahu sesi desktop',
+    komutAciklamasi: 'Membuka atau menutup panel sesi',
+    komutAcildi: 'Panel sesi dibuka.',
+    komutKapandi: 'Panel sesi ditutup.',
+    bitti: a => `✓ ${a} selesai`,
+    onayBekliyor: a => `⌛ ${a} menunggu persetujuan`,
+  },
+}
+
+const TEMEL: Record<Dil, TemelMetinler> = {
   en,
   tr,
   de,
@@ -1275,6 +1878,10 @@ export const METINLER: Record<Dil, Metinler> = {
   hi,
   id,
 }
+
+export const METINLER = Object.fromEntries(
+  (Object.keys(TEMEL) as Dil[]).map(dil => [dil, { ...TEMEL[dil], ...EK[dil] }]),
+) as Record<Dil, Metinler>
 
 export const DILLER = Object.keys(METINLER) as Dil[]
 
@@ -1421,13 +2028,25 @@ export function goreceZaman(m: Metinler, ms: number, simdi: number): string {
   return m.zaman.yil(Math.floor(ay / 12))
 }
 
-/** Ekrandaki genişlik (sütun): Doğu Asya geniş karakterleri iki sütun sayılır. */
+/** Süre ("25 dk", "2 sa"), seçili dilde; en az 1 dakika. */
+export function sureMetni(m: Metinler, ms: number): string {
+  const dakika = Math.max(1, Math.floor(ms / 60_000))
+  if (dakika < 60) return m.sure.dk(dakika)
+  const saat = Math.floor(dakika / 60)
+  if (saat < 24) return m.sure.sa(saat)
+  return m.sure.gun(Math.floor(saat / 24))
+}
+
+/** Ekrandaki genişlik (sütun): Doğu Asya geniş karakterleri ve emojiler iki sütun sayılır. */
 export function ekranGenisligi(metin: string): number {
   let genislik = 0
   for (const karakter of metin) {
     const kod = karakter.codePointAt(0) ?? 0
     const genis =
       (kod >= 0x1100 && kod <= 0x115f) ||
+      (kod >= 0x231a && kod <= 0x231b) ||
+      (kod >= 0x23e9 && kod <= 0x23f3) ||
+      (kod >= 0x1f300 && kod <= 0x1faff) ||
       (kod >= 0x2e80 && kod <= 0xa4cf) ||
       (kod >= 0xac00 && kod <= 0xd7a3) ||
       (kod >= 0xf900 && kod <= 0xfaff) ||

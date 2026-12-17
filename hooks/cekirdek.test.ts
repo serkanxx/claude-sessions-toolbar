@@ -6,13 +6,19 @@ import { expect, test } from 'claude-code/testing'
 import {
   aramayaUyar,
   bosOnbellek,
+  cakismalariBul,
+  dosyaAnahtari,
+  duzenlemeleriCoz,
   hesapBilgileriniOku,
+  kirliDosyalariCoz,
   konusmayaGoreBirlestir,
+  kopyaKoku,
   masaustuOzetiYap,
   masaustuParcalarindanOzet,
   sonDeger,
   tara,
   ustDuzeyAlanlar,
+  utf8Uzunlugu,
 } from './cekirdek'
 import type { DosyaGirdisi, Okuyucu, TaramaOrtami } from './cekirdek'
 
@@ -157,6 +163,7 @@ const ORTAM: TaramaOrtami = {
   projeKoku: '/p/proje',
   buOturumKimligi: 'cli-local_a',
   canliPidler: new Set([100, 200]),
+  simdi: 10_000,
 }
 
 async function tamTara(okuyucu: Okuyucu, butce = 5) {
@@ -279,6 +286,10 @@ test('aynı konuşmayı paylaşan kayıtlar tek satırda birleşir; bu hesabın 
     buOturum: false,
     ortakHesaplar: [],
     esAnahtarlar: [],
+    canli: false,
+    durumZamani: 0,
+    duzenlenen: [],
+    cakismalar: [],
   })
   const sonuc = konusmayaGoreBirlestir(
     [
@@ -345,4 +356,84 @@ test('okunamayan klasör hata satırı verir, kalan oturumlar yine listelenir', 
   expect(sonuc.hatalar[0]?.neden).toContain('EACCES')
   expect(sonuc.oturumlar.some(o => o.anahtar === 't:t-bitti')).toBe(true)
   expect(sonuc.oturumlar.some(o => o.kaynak === 'masaustu')).toBe(false)
+})
+
+// ---------------------------------------------------------------- dosya düzenlemeleri ve çakışmalar
+
+const duzenle = (zaman: string, ...dosyalar: string[]) => ({
+  type: 'assistant',
+  timestamp: zaman,
+  message: {
+    role: 'assistant',
+    content: [
+      { type: 'text', text: 'Düzenliyorum: "name":"Edit" ve \\"file_path\\":\\"/p/proje/sahte.ts\\" yazının içinde sayılmaz.' },
+      ...dosyalar.map(f => ({ type: 'tool_use', name: f.endsWith('.md') ? 'Write' : 'Edit', input: { file_path: f } })),
+    ],
+  },
+})
+
+test('düzenlemeler yalnız asistan satırlarından okunur; api-request-blob kopyaları ve yazı içindeki geçişler sayılmaz', () => {
+  const metin = transkript([
+    duzenle('2026-01-01T10:00:00.000Z', '/p/proje/a.ts', '/p/proje/b.md'),
+    { type: 'api-request-blob', hash: 'x', sessionId: 's', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: '/p/proje/kopya.ts' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: '"name":"Edit" "file_path":"/p/proje/sonuc.ts"' }] } },
+    duzenle('2026-01-01T11:00:00.000Z', '/p/proje/a.ts'),
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: '/p/proje/okunan.ts' } }] } },
+  ])
+  const d: Record<string, { y: string; t: number }> = {}
+  duzenlemeleriCoz(metin, d, 1)
+  expect(Object.values(d).map(x => x.y).sort()).toEqual(['/p/proje/a.ts', '/p/proje/b.md'])
+  expect(d[dosyaAnahtari('/p/proje/a.ts')]?.t).toBe(Date.parse('2026-01-01T11:00:00.000Z'))
+})
+
+test('açık oturumların düzenlemeleri artımlı okunur; aynı dosyayı değiştiren açık oturumlar çakışır', async () => {
+  const T0 = Date.parse('2026-01-01T10:00:00.000Z')
+  const dosyalar: Record<string, Dosya> = {
+    ...disk(),
+    [`${P}/-p-proje/cli-local_a.jsonl`]: {
+      degisim: 160,
+      metin: transkript([{ type: 'user', entrypoint: 'claude-desktop', cwd: '/p/proje', message: { role: 'user', content: 'iş' } }, duzenle('2026-01-01T10:00:00.000Z', '/p/proje/src/a.ts', '/p/proje/src/b.ts', '/ev/.claude/hafiza.md')]),
+    },
+    [`${P}/-p-proje/t-canli.jsonl`]: {
+      degisim: 170,
+      metin: transkript([{ type: 'user', entrypoint: 'cli', cwd: '/p/proje', message: { role: 'user', content: 'terminal işi' } }, duzenle('2026-01-01T10:05:00.000Z', '/p/proje/src/a.ts', '/ev/.claude/hafiza.md')]),
+    },
+  }
+  const okuyucu = sahteDisk(dosyalar)
+  const ortam = { ...ORTAM, simdi: T0 + 30 * 60_000 }
+  const onbellek = bosOnbellek()
+  let sonuc = await tara(okuyucu, ortam, onbellek, 1000)
+  while (sonuc.kalanIs > 0) sonuc = await tara(okuyucu, ortam, onbellek, 1000)
+  const bul = (anahtar: string) => sonuc.oturumlar.find(o => o.anahtar === anahtar)
+  expect(bul('m:local_a')?.canli).toBe(true)
+  expect([...(bul('m:local_a')?.duzenlenen ?? [])].sort()).toEqual(['/ev/.claude/hafiza.md', '/p/proje/src/a.ts', '/p/proje/src/b.ts'])
+  expect(bul('t:t-canli')?.duzenlenen.includes('/p/proje/src/a.ts')).toBe(true)
+  expect(bul('m:local_b')?.canli).toBe(false)
+  expect(bul('m:local_b')?.duzenlenen).toEqual([])
+  // Proje dışındaki dosya (hafıza) çakışma sayılmaz; a.ts iki açık oturumda
+  const cakismalar = cakismalariBul(sonuc.oturumlar, '/p/proje')
+  expect(cakismalar.get('m:local_a')).toEqual([{ dosya: '/p/proje/src/a.ts', oturumlar: ['t:t-canli'] }])
+  expect(cakismalar.get('t:t-canli')).toEqual([{ dosya: '/p/proje/src/a.ts', oturumlar: ['m:local_a'] }])
+  // Eklenen satır artımlı okunur
+  const eski = dosyalar[`${P}/-p-proje/t-canli.jsonl`]
+  const ek = transkript([duzenle('2026-01-01T10:20:00.000Z', '/p/proje/src/c.ts')])
+  dosyalar[`${P}/-p-proje/t-canli.jsonl`] = { degisim: 180, metin: (eski?.metin ?? '') + ek }
+  sonuc = await tara(okuyucu, ortam, onbellek, 1000)
+  expect(bul('t:t-canli')?.duzenlenen.includes('/p/proje/src/c.ts')).toBe(true)
+  const anahtar = Object.keys(onbellek.duzenleme).find(a => a.endsWith('t-canli.jsonl')) ?? ''
+  expect(onbellek.duzenleme[anahtar]?.s).toBe((eski?.metin ?? '').length + ek.length)
+  // Pencereden eski düzenlemeler sayılmaz
+  sonuc = await tara(okuyucu, { ...ortam, simdi: T0 + 5 * 60 * 60_000 }, onbellek, 1000)
+  expect(bul('t:t-canli')?.duzenlenen).toEqual([])
+})
+
+test('git durumu, çalışma kopyası kökü ve UTF-8 uzunluğu', () => {
+  const kirli = kirliDosyalariCoz(' M src/a.ts\0?? yeni.ts\0R  yeni-ad.ts\0eski-ad.ts\0', 'C:\\p\\proje')
+  expect([...kirli].sort()).toEqual(
+    ['src/a.ts', 'yeni.ts', 'yeni-ad.ts', 'eski-ad.ts'].map(f => dosyaAnahtari(`C:\\p\\proje\\${f}`)).sort(),
+  )
+  expect(kopyaKoku('C:\\p\\proje\\.claude\\worktrees\\wt1\\src\\a.ts', 'C:\\p\\proje')).toBe('C:\\p\\proje\\.claude\\worktrees\\wt1')
+  expect(kopyaKoku('C:\\p\\proje\\src\\a.ts', 'C:\\p\\proje')).toBe('C:\\p\\proje')
+  expect(kopyaKoku('/p/proje/.claude/worktrees/w/x.ts', '/p/proje')).toBe('/p/proje/.claude/worktrees/w')
+  expect(utf8Uzunlugu('aç😀')).toBe(7)
 })

@@ -8,7 +8,7 @@
     {
       "name": "arac-cubugu",
       "source": "./",
-      "description": "Toolbar above the prompt box: a Sessions panel listing the project's desktop and terminal sessions with status, search and click-to-open. Labels follow Claude's UI language."
+      "description": "Toolbar above the prompt box: a Sessions panel listing the project's desktop and terminal sessions with status, counters, notifications, stuck and conflict warnings, pins, notes and grouping. Labels follow Claude's UI language."
     }
   ]
 }

@@ -3,7 +3,7 @@
 A Claude Code plugin (a "mod") that adds a small toolbar above the prompt box in Claude Desktop's Code
 tab and in Claude Code in the terminal. Its **Oturumlar** (Sessions) button opens a side panel listing
 the current project's desktop and terminal sessions, including those of other accounts signed in on
-this computer, with their status (running / not finished / finished), a search box, and click-to-open.
+this computer, with their status (running / not finished / finished), a search box, and click-to-open. It also counts sessions on the bar and in the status line, notifies when a terminal session finishes or needs approval, flags stuck sessions and uncommitted files edited by two open sessions, and lets you pin, note, hide and group sessions; `/oturumlar` toggles the panel.
 Its labels follow Claude's own UI language: the language Claude Desktop shows (the one picked in its
 settings, or else the one the app itself picks from the OS language list); without the desktop app,
 Claude Code's `language` setting, then `LC_ALL` / `LC_MESSAGES` / `LANG`, then the OS language list;
@@ -43,13 +43,30 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
 
 ## Kullanım
 
-- **Oturumlar**: yandaki paneli açar / kapatır.
+- **Oturumlar** ve yanındaki **sayaç** (↻ çalışan, ⌛ tamamlanmayan, ⚠ takılan): yandaki paneli açar /
+  kapatır. `/oturumlar` komutu da aynısını yapar.
 - **Sağdaki ▾**: çubuğu tamamen kapatır; istem kutusunun sağında yalnız **▴** kalır, ona tıklayınca çubuk
   geri gelir. Ok görünmezse (dar pencere) sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir.
-- Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree; Türkçe harf, büyük-küçük
-  harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır.
-- **Durum simgeleri**: dönen simge = çalışıyor, kum saati = tamamlanmadı, yeşil tik = tamamlandı.
-  Simgeye tıklamak durumu elle değiştirir; otomatik duruma gelince elle işaret kalkar.
+- Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
+  büyük-küçük harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır.
+- **Süzgeç çipleri** (Tümü / Çalışan / Tamamlanmayan / Tamamlanan) ve **gruplama**: Tarih (Bugün, Dün,
+  Bu hafta…), Worktree, Hesap ya da Yok. Grup başlığına tıklamak grubu kapatır / açar.
+- **Durum simgeleri**: dönen simge = çalışıyor, kum saati = tamamlanmadı, yeşil tik = tamamlandı, kırmızı
+  ünlem = takıldı. Simgeye tıklamak durumu elle değiştirir; otomatik duruma gelince elle işaret kalkar.
+- **Satırın sağındaki işlemler**: 📌 sabitler (en üstte "Sabitlenenler" grubu), ✎ not ekler (notta
+  `#etiket` yazılabilir; aramada bulunur), ⊘ listeden gizler. **Tamamlananları gizle** hepsini birden
+  gizler; **Gizlenenleri göster** onları soluk gösterir, ↺ geri getirir. Gizlenen oturumda yeni etkinlik
+  olursa kendiliğinden listeye döner. Uygulamanın arşivine dokunulmaz.
+- **Takılan oturum**: 10 dakikadan uzun onay bekleyen ya da turu yarıda kalan (son 24 saatte) oturum
+  kırmızı işaretlenir, ne kadar süredir takılı olduğu yazar.
+- **Çakışma uyarısı**: iki açık oturum aynı dosyayı (son 3 saatte) değiştirdiyse ve dosya henüz
+  commit'lenmediyse ikisinin satırında "⚠ dosya · başka oturum da değiştirdi: …" yazar.
+- **Bildirim**: bu projenin bir terminal oturumu bitince ya da onay isteyince bildirim ve kısa bir ses.
+  Masaüstü oturumlarını Claude Desktop zaten kendisi bildirir (Ayarlar → Bildirimler); çift bildirim
+  olmasın diye onlar için bildirilmez. Paneldeki 🔔 düğmesi sesli / sessiz / kapalı arasında geçer.
+  Birden çok oturum açıkken bildirim yalnız birinden gelir.
+- **Durum satırı**: istem kutusunun altında "Oturumlar: 2 çalışıyor · 1 onay bekliyor · 1 takıldı ·
+  1 dosyada çakışma" (sıfırlar yazılmaz).
 - **Oturuma tıklamak** (satırın simge dışındaki her yeri) açar: bu hesabın masaüstü oturumu Claude
   Desktop'ta; başka hesabın masaüstü oturumu da Claude Desktop'ta (`claude --resume <kimlik> --desktop`,
   şu anki hesaba eklenir; konuşma dosyası ortaktır); terminal oturumu yeni bir terminal penceresinde
@@ -93,9 +110,15 @@ Her şey bu bilgisayarda kalır; mod ağa hiçbir şey göndermez.
   başka hiçbir alanı tutulmaz. Sistemin dil listesi gerekirse (yukarıdaki kural) bir kez sorulur:
   `reg query "HKCU\Control Panel\International\User Profile" /v Languages` (macOS'ta
   `defaults read -g AppleLanguages`).
+- Çakışma için açık oturumların transkriptlerinden yalnız dosya düzenleme çağrılarının dosya yolunu
+  okur (ilk seferde sondan en çok 2 MB, sonra yalnız eklenen kısım).
 - Çalıştırır: `tasklist` (hangi oturumun çalıştığını anlamak için), `rundll32 url.dll,FileProtocolHandler`
-  (`claude://` bağlantısını açmak için), `cmd /c start … claude --resume …` (oturumu açmak için).
-- Elle verilen durumlar, hesap adları ve tarama önbelleği modun kendi deposunda (`$.store`) tutulur.
+  (`claude://` bağlantısını açmak için), `cmd /c start … claude --resume …` (oturumu açmak için),
+  `git status --porcelain` (yalnız iki açık oturum aynı dosyayı değiştirdiyse, dosya commit'lenmiş mi diye).
+- Elle verilen durumlar, hesap adları, notlar, sabitlenenler, gizlenenler, tercihler ve tarama önbelleği
+  modun kendi deposunda (`$.store`) tutulur; paralel oturumlar birbirinin değişikliğini silmez.
+- Tarama oturum boyunca arka planda sürer (panel açıkken 4 sn, kapalıyken 20 sn'de bir; çalışan oturum
+  kayıtları 3 sn'de bir). Sürüm değişince önbellek bir kez baştan kurulur; o ilk tarama birkaç saniye sürer.
 
 ## Sınırlar
 
@@ -105,3 +128,7 @@ Her şey bu bilgisayarda kalır; mod ağa hiçbir şey göndermez.
   satırlık yazı olarak çizilir).
 - Dönen simge tıklanabilsin diye düğme içinde resim olarak çizilir; masaüstünde dönmeyip sabit
   görünebilir.
+- Yazı boyutu adımlarla seçilir: oturum adı bir üst adımda (`title`), alt bilgi en küçük adımda
+  (`caption`); daha küçüğü yok. Arama kutusunun yüksekliği uygulamanındır.
+- Bildirim sesi Windows'ta yalnız Claude Desktop'ta çalar (terminalde ses çalınamaz); yerel bildirimin
+  kendi sesi uygulamanın bildirim ayarına bağlıdır.

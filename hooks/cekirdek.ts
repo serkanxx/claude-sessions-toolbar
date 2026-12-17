@@ -11,7 +11,7 @@
 // Kullanıcıya görünen sabit yazı üretilmez: durum nedenleri ve hatalar kod olarak döner, çizim onları
 // seçili dile çevirir (bkz. ./metinler.ts). Başlık ve uygulamanın yazdığı özet veridir, olduğu gibi kalır.
 
-import type { AyrintiKodu, HesapBilgisi, OturumDurumu, OturumKaynagi, OturumSatiri, TaramaHatasi } from '../types'
+import type { AyrintiKodu, Cakisma, HesapBilgisi, OturumDurumu, OturumKaynagi, OturumSatiri, TaramaHatasi } from '../types'
 
 export type DosyaGirdisi = {
   ad: string
@@ -39,6 +39,8 @@ export type TaramaOrtami = {
   buOturumKimligi: string
   /** Canlı süreç kimlikleri; null: denetlenemedi, kayıttaki her süreç canlı sayılır. */
   canliPidler: ReadonlySet<number> | null
+  /** Taramanın anı, epoch ms: yakın zamandaki dosya düzenlemelerini seçmek için. */
+  simdi: number
 }
 
 /** Masaüstü oturum kaydından gereken alanlar. */
@@ -92,7 +94,15 @@ export type Onbellek = {
    * sonra arşivlenen oturumun transkripti "Terminal" satırı olarak görünmesin.
    */
   arsivCli: Record<string, { m: number; s: number; cli: string; son: number }>
+  /**
+   * Açık oturumların transkriptlerinden okunan dosya düzenlemeleri: `s` okunan bayt (bir satır başı),
+   * `d` dosya anahtarı → { özgün yol, son düzenleme anı }. Yalnız yakın zamandakiler tutulur.
+   */
+  duzenleme: Record<string, DuzenlemeKaydi>
 }
+
+/** Bir transkriptin artımlı okunan düzenleme özeti. */
+export type DuzenlemeKaydi = { s: number; d: Record<string, { y: string; t: number }> }
 
 export type CanliKayit = {
   pid: number
@@ -116,8 +126,19 @@ export type TaramaSonucu = {
   bilinmeyenPid: boolean
 }
 
-/** 4: transkript özetindeki durum nedeni Türkçe yazı yerine kod. */
-export const ONBELLEK_SURUMU = 4
+/** 4: transkript özetindeki durum nedeni Türkçe yazı yerine kod. 5: dosya düzenlemeleri. */
+export const ONBELLEK_SURUMU = 5
+
+/** Bu süreden eski dosya düzenlemeleri çakışma sayılmaz. */
+export const CAKISMA_PENCERESI_MS = 3 * 60 * 60_000
+/** Açık oturumun transkriptinin ilk okunuşunda sondan en çok bu kadarına bakılır; sonra yalnız eklenen kısım. */
+const DUZENLEME_ILK_OKUMA = 2 * 1024 * 1024
+/** Dosyayı değiştiren araçlar. */
+const DUZENLEME_ARACLARI = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+/** Ön süzgeç: yalnız bu satırlar ayrıştırılır (gerçek transkriptte tam ayrıştırmayla aynı sonuç, ~8 kat hızlı). */
+const DUZENLEME_ON_SUZGECI = /"name":"(?:Edit|Write|MultiEdit|NotebookEdit)"/
+/** Bir tarama adımında en çok kaç transkriptin düzenlemeleri okunur. */
+const DUZENLEME_BUTCESI = 4
 
 /** Arşivlenmiş kayıttan okunan baş: cliSessionId ve lastActivityAt ilk alanlardandır. */
 const ARSIV_BAS_UZUNLUGU = 4096
@@ -142,7 +163,7 @@ const MASAUSTU_ISARETI = '"clientPlatform":"'
 const MASAUSTU_CLI = 'cli-masaustu'
 
 export function bosOnbellek(): Onbellek {
-  return { surum: ONBELLEK_SURUMU, masaustu: {}, transkript: {}, arsiv: {}, arsivCli: {} }
+  return { surum: ONBELLEK_SURUMU, masaustu: {}, transkript: {}, arsiv: {}, arsivCli: {}, duzenleme: {} }
 }
 
 // ---------------------------------------------------------------- yollar
@@ -429,6 +450,11 @@ export function canliKaydiCoz(metin: string): CanliKayit | null {
   }
 }
 
+/** Terminalde (ya da VS Code'da) çalışan oturum mu: masaüstü uygulamasının barındırdığı oturum değil. */
+export function terminalKaydiMi(k: CanliKayit): boolean {
+  return TERMINAL_GIRISLERI.has(k.giris) && k.masaustuKimligi === ''
+}
+
 /** `tasklist /FO CSV /NH` ya da `ps -A -o pid=` çıktısındaki süreç kimlikleri. */
 export function pidleriCoz(cikti: string): Set<number> {
   const pidler = new Set<number>()
@@ -678,6 +704,149 @@ async function transkriptiOku(
   }
 }
 
+// ---------------------------------------------------------------- dosya düzenlemeleri ve çakışmalar
+
+/** Metnin UTF-8 bayt uzunluğu (okuma konumu bayt cinsindendir). */
+export function utf8Uzunlugu(metin: string): number {
+  let uzunluk = 0
+  for (let i = 0; i < metin.length; i++) {
+    const c = metin.charCodeAt(i)
+    if (c < 0x80) uzunluk += 1
+    else if (c < 0x800) uzunluk += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < metin.length) {
+      uzunluk += 4
+      i++
+    } else uzunluk += 3
+  }
+  return uzunluk
+}
+
+/**
+ * Transkript satırlarındaki dosya düzenlemeleri (Edit / Write / MultiEdit / NotebookEdit), `hedef`e eklenir.
+ * Yalnız asistan satırları sayılır: `api-request-blob` satırları aynı çağrıların kopyasını taşır.
+ */
+export function duzenlemeleriCoz(metin: string, hedef: Record<string, { y: string; t: number }>, yedekZaman: number): void {
+  for (const satir of metin.split('\n')) {
+    if (!satir.includes('"tool_use"') || !satir.includes('"type":"assistant"') || !DUZENLEME_ON_SUZGECI.test(satir)) continue
+    let nesne: { type?: unknown; timestamp?: unknown; message?: { content?: unknown } }
+    try {
+      nesne = JSON.parse(satir) as typeof nesne
+    } catch {
+      continue
+    }
+    const icerik = nesne.message?.content
+    if (nesne.type !== 'assistant' || !Array.isArray(icerik)) continue
+    const zaman = (typeof nesne.timestamp === 'string' ? Date.parse(nesne.timestamp) : NaN) || yedekZaman
+    for (const blok of icerik) {
+      if (!blok || typeof blok !== 'object') continue
+      const arac = blok as { type?: unknown; name?: unknown; input?: { file_path?: unknown; notebook_path?: unknown } }
+      if (arac.type !== 'tool_use' || typeof arac.name !== 'string' || !DUZENLEME_ARACLARI.has(arac.name)) continue
+      const yol = metinDegeri(arac.input?.file_path) || metinDegeri(arac.input?.notebook_path)
+      if (!yol) continue
+      const anahtar = yolAnahtari(yol)
+      const eski = hedef[anahtar]
+      if (!eski || eski.t < zaman) hedef[anahtar] = { y: yol, t: zaman }
+    }
+  }
+}
+
+function yakinDuzenlemeler(d: Record<string, { y: string; t: number }>, simdi: number): Record<string, { y: string; t: number }> {
+  const sonuc: Record<string, { y: string; t: number }> = {}
+  for (const [anahtar, deger] of Object.entries(d)) {
+    if (simdi - deger.t <= CAKISMA_PENCERESI_MS) sonuc[anahtar] = deger
+  }
+  return sonuc
+}
+
+/**
+ * Transkriptin yeni eklenen kısmını okur (ilk seferde sondan en çok DUZENLEME_ILK_OKUMA). Okuma bir satır
+ * başından başlamıyorsa ilk yarım satır atlanır; sondaki yarım satır bir sonraki okumaya kalır.
+ */
+async function duzenlemeleriGuncelle(
+  okuyucu: Okuyucu,
+  yol: string,
+  boyut: number,
+  degisim: number,
+  eski: DuzenlemeKaydi | undefined,
+  simdi: number,
+): Promise<DuzenlemeKaydi> {
+  const sinir = Math.max(0, boyut - DUZENLEME_ILK_OKUMA)
+  const devam = eski && eski.s <= boyut && eski.s >= sinir ? eski.s : undefined
+  const d = devam !== undefined && eski ? { ...eski.d } : {}
+  const bas = devam ?? sinir
+  if (bas >= boyut) return { s: boyut, d: yakinDuzenlemeler(d, simdi) }
+  const metin = await okuyucu.oku(yol, { bas, uzunluk: boyut - bas })
+  const hizali = bas === 0 || (devam !== undefined && metin.startsWith('{'))
+  const ilkSatirSonu = metin.indexOf('\n')
+  const govde = hizali ? metin : ilkSatirSonu < 0 ? '' : metin.slice(ilkSatirSonu + 1)
+  const sonSatirSonu = govde.lastIndexOf('\n')
+  const islenen = sonSatirSonu < 0 ? '' : govde.slice(0, sonSatirSonu + 1)
+  const kalan = sonSatirSonu < 0 ? govde : govde.slice(sonSatirSonu + 1)
+  duzenlemeleriCoz(islenen, d, degisim)
+  return { s: Math.max(bas, boyut - utf8Uzunlugu(kalan)), d: yakinDuzenlemeler(d, simdi) }
+}
+
+/** Dosyanın bulunduğu çalışma kopyasının kökü: worktree'deyse worktree klasörü, değilse proje kökü. */
+export function kopyaKoku(dosya: string, projeKoku: string): string {
+  const kok = projeKoku.replace(/[\\/]+$/, '')
+  if (!yolAnahtari(dosya).startsWith(`${yolAnahtari(kok)}/`)) return kok
+  const goreli = dosya.replace(/\\/g, '/').slice(kok.length + 1)
+  const worktree = /^\.claude\/worktrees\/([^/]+)\//i.exec(goreli)
+  return worktree?.[1] ? birlestir(kok.includes('\\') ? '\\' : '/', kok, '.claude', 'worktrees', worktree[1]) : kok
+}
+
+/**
+ * Aynı dosyayı (aynı çalışma kopyasında, tam yolu aynı) yakın zamanda değiştiren birden çok açık oturum.
+ * Proje dışındaki dosyalar (hafıza, ayarlar) sayılmaz. Satır anahtarı → o satırın çakışmaları.
+ */
+export function cakismalariBul(satirlar: readonly OturumSatiri[], projeKoku: string): Map<string, Cakisma[]> {
+  const dosyalar = new Map<string, { yol: string; anahtarlar: Set<string> }>()
+  for (const s of satirlar) {
+    if (!s.canli) continue
+    for (const yol of s.duzenlenen) {
+      if (!projeIcinde(yol, projeKoku)) continue
+      const anahtar = yolAnahtari(yol)
+      const kayit = dosyalar.get(anahtar) ?? { yol, anahtarlar: new Set<string>() }
+      kayit.anahtarlar.add(s.anahtar)
+      dosyalar.set(anahtar, kayit)
+    }
+  }
+  const sonuc = new Map<string, Cakisma[]>()
+  for (const { yol, anahtarlar } of dosyalar.values()) {
+    if (anahtarlar.size < 2) continue
+    for (const anahtar of anahtarlar) {
+      const liste = sonuc.get(anahtar) ?? []
+      liste.push({ dosya: yol, oturumlar: [...anahtarlar].filter(a => a !== anahtar) })
+      sonuc.set(anahtar, liste)
+    }
+  }
+  return sonuc
+}
+
+/** `git status --porcelain=v1 -z` çıktısındaki değişmiş dosyaların anahtarları (köke göre tam yol). */
+export function kirliDosyalariCoz(cikti: string, kok: string): Set<string> {
+  const sonuc = new Set<string>()
+  const parcalar = cikti.split('\0')
+  for (let i = 0; i < parcalar.length; i++) {
+    const parca = parcalar[i] ?? ''
+    if (parca.length < 4) continue
+    const durum = parca.slice(0, 2)
+    sonuc.add(yolAnahtari(`${kok.replace(/[\\/]+$/, '')}/${parca.slice(3)}`))
+    // Yeniden adlandırma ve kopyada ardından eski ad gelir: o da değişmiş sayılır.
+    if (durum.includes('R') || durum.includes('C')) {
+      const eski = parcalar[i + 1]
+      if (eski) sonuc.add(yolAnahtari(`${kok.replace(/[\\/]+$/, '')}/${eski}`))
+      i++
+    }
+  }
+  return sonuc
+}
+
+/** Karşılaştırma anahtarı (ayraçlar '/', küçük harf): `kirliDosyalariCoz` sonucuyla eşleştirmek için. */
+export function dosyaAnahtari(yol: string): string {
+  return yolAnahtari(yol)
+}
+
 // ---------------------------------------------------------------- durum kararları
 
 /** Durum ve nedeni: `ayrinti` uygulamanın yazdığı açıklama (veri), `kod` eklentinin koyduğu neden. */
@@ -903,6 +1072,8 @@ export async function tara(
 
   // 3) Terminal transkriptleri: yalnız bu projenin ve worktree'lerinin klasörleri
   const transkriptAnahtarlari: string[] = []
+  /** Oturum kimliği → transkript dosyası (masaüstü oturumlarınınki dahil): açık oturumların düzenlemeleri için. */
+  const transkriptDosyalari = new Map<string, { anahtar: string; yol: string; boyut: number; degisim: number }>()
   const projelerKlasoru = birlestir(ayrac, ortam.claudeKlasoru, 'projects')
   const projeAdi = projeKlasorAdi(ortam.projeKoku).toLowerCase()
   let projeKlasorleri: DosyaGirdisi[] = []
@@ -930,6 +1101,12 @@ export async function tara(
       const anahtar = onek + d.ad
       gorulen.add(anahtar)
       transkriptAnahtarlari.push(anahtar)
+      transkriptDosyalari.set(d.ad.slice(0, -'.jsonl'.length), {
+        anahtar,
+        yol: birlestir(ayrac, pkYolu, d.ad),
+        boyut: d.boyut,
+        degisim: d.degisim,
+      })
       const eski = onbellek.transkript[anahtar]
       if (eski && eski.m === d.degisim && eski.s === d.boyut) continue
       if (eski && eski.o.giris && !TERMINAL_GIRISLERI.has(eski.o.giris)) {
@@ -972,6 +1149,44 @@ export async function tara(
     yapilan++
   }
 
+  // 4b) Açık oturumların transkriptlerindeki yeni dosya düzenlemeleri (artımlı)
+  let bekleyenDuzenleme = 0
+  let okunanDuzenleme = 0
+  const acikTranskriptler = new Set<string>()
+  for (const k of canlilar) {
+    const dosya = transkriptDosyalari.get(k.oturum)
+    if (!dosya) continue
+    acikTranskriptler.add(dosya.anahtar)
+    const eski = onbellek.duzenleme[dosya.anahtar]
+    if (eski && eski.s === dosya.boyut) continue
+    if (okunanDuzenleme >= DUZENLEME_BUTCESI) {
+      bekleyenDuzenleme++
+      continue
+    }
+    okunanDuzenleme++
+    try {
+      onbellek.duzenleme[dosya.anahtar] = await duzenlemeleriGuncelle(okuyucu, dosya.yol, dosya.boyut, dosya.degisim, eski, ortam.simdi)
+      degisti = true
+    } catch {
+      // okunamadı: bir sonraki adımda yeniden denenir
+    }
+  }
+  for (const anahtar of Object.keys(onbellek.duzenleme)) {
+    if (!acikTranskriptler.has(anahtar)) {
+      delete onbellek.duzenleme[anahtar]
+      degisti = true
+    }
+  }
+  /** Oturum kimliği → yakın zamanda değiştirdiği dosyalar. */
+  const duzenlenenler = (oturum: string): string[] => {
+    const dosya = transkriptDosyalari.get(oturum)
+    const kayit = dosya ? onbellek.duzenleme[dosya.anahtar] : undefined
+    if (!kayit) return []
+    return Object.values(kayit.d)
+      .filter(x => ortam.simdi - x.t <= CAKISMA_PENCERESI_MS)
+      .map(x => x.y)
+  }
+
   // 5) Seçili projenin listesi
   const kok = ortam.projeKoku
   const buCanli = canliOturum.get(ortam.buOturumKimligi)
@@ -1012,6 +1227,10 @@ export async function tara(
       buOturum: (buMasaustu !== '' && k.id === buMasaustu) || k.cli === ortam.buOturumKimligi,
       ortakHesaplar: [],
       esAnahtarlar: [],
+      canli: canli !== undefined,
+      durumZamani: canli?.durum === 'waiting' ? canli.guncellendi : 0,
+      duzenlenen: canli ? duzenlenenler(canli.oturum) : [],
+      cakismalar: [],
     })
   }
   const birlesik = konusmayaGoreBirlestir(satirlar, onbellek.arsivCli)
@@ -1053,6 +1272,10 @@ export async function tara(
       buOturum: id === ortam.buOturumKimligi,
       ortakHesaplar: [],
       esAnahtarlar: [],
+      canli: canli !== undefined,
+      durumZamani: canli?.durum === 'waiting' ? canli.guncellendi : 0,
+      duzenlenen: canli ? duzenlenenler(id) : [],
+      cakismalar: [],
     })
   }
   // Transkripti henüz okunmamış çalışan terminal oturumları
@@ -1077,6 +1300,10 @@ export async function tara(
       buOturum: k.oturum === ortam.buOturumKimligi,
       ortakHesaplar: [],
       esAnahtarlar: [],
+      canli: true,
+      durumZamani: k.durum === 'waiting' ? k.guncellendi : 0,
+      duzenlenen: duzenlenenler(k.oturum),
+      cakismalar: [],
     })
   }
 
@@ -1085,7 +1312,13 @@ export async function tara(
       (a.durum === 'calisiyor' ? 0 : 1) - (b.durum === 'calisiyor' ? 0 : 1) || b.sonEtkinlik - a.sonEtkinlik,
   )
 
-  return { oturumlar: satirlar, kalanIs: isler.length - yapilan, hatalar, onbellekDegisti: degisti, bilinmeyenPid }
+  return {
+    oturumlar: satirlar,
+    kalanIs: isler.length - yapilan + bekleyenDuzenleme,
+    hatalar,
+    onbellekDegisti: degisti,
+    bilinmeyenPid,
+  }
 }
 
 /**
@@ -1126,6 +1359,9 @@ export function konusmayaGoreBirlestir(
       durum: durumKaynagi.durum,
       ayrinti: durumKaynagi.ayrinti,
       ayrintiKodu: durumKaynagi.ayrintiKodu,
+      durumZamani: durumKaynagi.durumZamani,
+      canli: grup.some(s => s.canli),
+      duzenlenen: [...new Set(grup.flatMap(s => s.duzenlenen))],
       sonEtkinlik: Math.max(...grup.map(s => s.sonEtkinlik)),
       buOturum: grup.some(s => s.buOturum),
       ortakHesaplar: [...new Set(grup.map(s => s.hesapKimligi).filter(h => h !== '' && h !== hedef.hesapKimligi))],

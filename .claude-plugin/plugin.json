@@ -1,7 +1,7 @@
 {
   "name": "arac-cubugu",
-  "version": "0.3.0",
-  "description": "İstem kutusunun üstünde araç çubuğu: Oturumlar düğmesi seçili projenin masaüstü ve terminal oturumlarını durumlarıyla listeler. Yazılar Claude'un arayüz dilinde.",
+  "version": "0.4.0",
+  "description": "İstem kutusunun üstünde araç çubuğu: seçili projenin masaüstü ve terminal oturumları durum, sayaç, bildirim, takılma ve çakışma uyarısı, sabitleme, not ve gruplamayla. Yazılar Claude'un arayüz dilinde.",
   "author": { "name": "serkanxx" },
   "license": "MIT",
   "types": "./types/index.d.ts"
