@@ -437,3 +437,33 @@ test('git durumu, çalışma kopyası kökü ve UTF-8 uzunluğu', () => {
   expect(kopyaKoku('/p/proje/.claude/worktrees/w/x.ts', '/p/proje')).toBe('/p/proje/.claude/worktrees/w')
   expect(utf8Uzunlugu('aç😀')).toBe(7)
 })
+test('bu hesap = uygulamanın açık olduğu hesap: aynı konuşmanın listede önce gelen hesaptaki kopyası şaşırtmaz', async () => {
+  const H1 = 'aaaa0000-0000-0000-0000-000000000000' // listede önce gelir: konuşmanın eski kopyası burada
+  const H2 = 'bbbb0000-0000-0000-0000-000000000000' // uygulamanın şu an açık olduğu hesap
+  const masaustuKaydi = (id: string, cli: string, baslik: string, son: number) =>
+    kayit({ sessionId: id, cliSessionId: cli, cwd: '/p/proje', originCwd: '/p/proje', isArchived: false, title: baslik, lastActivityAt: son }, ozet('completed', `u-${id}`))
+  const dosyalar: Record<string, Dosya> = {
+    [`${C}/sessions/100.json`]: { degisim: 1, metin: JSON.stringify({ pid: 100, sessionId: 'cli-bu', cwd: '/p/proje', entrypoint: 'claude-desktop', hostSessionId: 'local_bu', status: 'busy', updatedAt: 5000 }) },
+    [`${D}/${H1}/org/local_eski.json`]: { degisim: 1, metin: masaustuKaydi('local_eski', 'cli-bu', 'Bu iş (eski kopya)', 100) },
+    [`${D}/${H2}/org/local_bu.json`]: { degisim: 1, metin: masaustuKaydi('local_bu', 'cli-bu', 'Bu iş', 200) },
+    [`${D}/${H1}/org/local_baska.json`]: { degisim: 1, metin: masaustuKaydi('local_baska', 'cli-baska', 'Başka hesap işi', 300) },
+    [`${D}/${H2}/org/local_ayni.json`]: { degisim: 1, metin: masaustuKaydi('local_ayni', 'cli-ayni', 'Aynı hesap işi', 400) },
+  }
+  const tamamla = async (ortam: TaramaOrtami) => {
+    const onbellek = bosOnbellek()
+    let sonuc = await tara(sahteDisk(dosyalar), ortam, onbellek, 1000)
+    while (sonuc.kalanIs > 0 || sonuc.duzenlemeKaldi) sonuc = await tara(sahteDisk(dosyalar), ortam, onbellek, 1000)
+    return (anahtar: string) => sonuc.oturumlar.find(o => o.anahtar === anahtar)
+  }
+  const bul = await tamamla({ ...ORTAM, buOturumKimligi: 'cli-bu', canliPidler: new Set([100]) })
+  // Konuşmanın iki kaydı tek satır; satır uygulamanın hesabındaki kopyaya açılır
+  expect(bul('m:local_bu')?.hesapKimligi).toBe(H2)
+  expect(bul('m:local_bu')?.buHesap).toBe(true)
+  expect(bul('m:local_bu')?.esAnahtarlar).toEqual(['m:local_eski'])
+  expect(bul('m:local_ayni')?.buHesap).toBe(true)
+  expect(bul('m:local_baska')?.buHesap).toBe(false)
+  // Terminalde çalışan oturum (masaüstü kaydı yok): en son güncellenen çalışan masaüstü oturumunun hesabı
+  const terminal = await tamamla({ ...ORTAM, buOturumKimligi: 'terminal-x', canliPidler: new Set([100]) })
+  expect(terminal('m:local_ayni')?.buHesap).toBe(true)
+  expect(terminal('m:local_baska')?.buHesap).toBe(false)
+})

@@ -1193,14 +1193,7 @@ export async function tara(
   const kok = ortam.projeKoku
   const buCanli = canliOturum.get(ortam.buOturumKimligi)
   const buMasaustu = buCanli?.masaustuKimligi ?? ''
-  let buHesap = ''
-  for (const { anahtar, hesap } of masaustuAnahtarlari) {
-    const k = onbellek.masaustu[anahtar]?.o
-    if (k && ((buMasaustu !== '' && k.id === buMasaustu) || k.cli === ortam.buOturumKimligi)) {
-      buHesap = hesap
-      break
-    }
-  }
+  const buHesap = buHesabiBul(masaustuAnahtarlari, onbellek, canlilar, buMasaustu, ortam.buOturumKimligi)
 
   const satirlar: OturumSatiri[] = []
   const masaustuClileri = new Set<string>()
@@ -1322,6 +1315,38 @@ export async function tara(
     onbellekDegisti: degisti,
     bilinmeyenPid,
   }
+}
+
+/**
+ * "Bu hesap": masaüstü uygulamasının şu an giriş yaptığı hesap. `claude://` bağlantısı yalnız bu hesabın
+ * kaydını açar; başka hesabınki "Bu oturum bulunamadı" verir. Sırayla:
+ * 1. Bu oturumun masaüstü kaydı: kimliği çalışan sürecin masaüstü kimliğiyle birebir aynı olan. (Aynı
+ *    konuşmanın başka hesaptaki kopyası da aynı `cliSessionId`'yi taşır: ona bakılırsa yanlış hesap çıkar.)
+ * 2. Yoksa en son güncellenen çalışan masaüstü oturumunun kaydı (uygulama aynı anda tek hesapla açık).
+ * 3. Yoksa bu oturumun konuşmasını taşıyan kayıt (eski kural; uygulama açık değilse).
+ */
+function buHesabiBul(
+  masaustuAnahtarlari: readonly { anahtar: string; hesap: string }[],
+  onbellek: Onbellek,
+  canlilar: readonly CanliKayit[],
+  buMasaustu: string,
+  buOturumKimligi: string,
+): string {
+  const hesaplar = new Map<string, string>()
+  for (const { anahtar, hesap } of masaustuAnahtarlari) {
+    const k = onbellek.masaustu[anahtar]?.o
+    if (k && !hesaplar.has(k.id)) hesaplar.set(k.id, hesap)
+  }
+  const kendi = buMasaustu !== '' ? hesaplar.get(buMasaustu) : undefined
+  if (kendi) return kendi
+  const enYeni = canlilar
+    .filter(k => k.masaustuKimligi !== '' && hesaplar.has(k.masaustuKimligi))
+    .sort((a, b) => b.guncellendi - a.guncellendi)[0]
+  if (enYeni) return hesaplar.get(enYeni.masaustuKimligi) ?? ''
+  for (const { anahtar, hesap } of masaustuAnahtarlari) {
+    if (onbellek.masaustu[anahtar]?.o?.cli === buOturumKimligi) return hesap
+  }
+  return ''
 }
 
 /**
