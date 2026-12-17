@@ -49,8 +49,11 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
   durumunu gösterir ve değiştirir (topuz kayarak yer değiştirir). Terminalde aynı satır yazıyla çizilir;
   basınca yazı ters renk olur. `/oturumlar` komutu da paneli açar / kapatır. Paneldeki süzgeç tüm sayıyı
   gösterir.
-- **Sağdaki ▾**: çubuğu tamamen kapatır; istem kutusunun sağında yalnız **▴** kalır, ona tıklayınca çubuk
-  geri gelir. Ok görünmezse (dar pencere) sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir.
+- **Sağdaki ▾**: çubuğu kapatır; masaüstünde bandın sağ ucunda yalnız küçük bir **▴** düğmesi, terminalde
+  istem kutusunun sağında **▴** kalır; ona tıklayınca çubuk geri gelir. Ok görünmezse sohbette sağ tıklayıp
+  **Oturumlar çubuğunu göster** seçilir.
+- Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.1`).
+
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
   büyük-küçük harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır.
 - **Süzgeç çipleri** (Tümü / Çalışan / Tamamlanmayan / Tamamlanan) ve **gruplama**: Tarih (Bugün, Dün,
