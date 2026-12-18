@@ -79,7 +79,17 @@ import {
 import type { Metinler } from './metinler'
 
 /** Eklentinin sürümü (plugin.json'dakiyle aynı): panelin altında görünür, hangi kopyanın çalıştığı belli olsun. */
-const SURUM = '0.4.5'
+const SURUM = '0.4.6'
+/**
+ * Çubuktaki sembollerin üzerine gelme grupları (`hover.scope`): sembol düğmenin içinde, açıklaması dışında;
+ * aynı gruptaki öğeler birlikte yanar, gizli açıklama görünür.
+ */
+const IPUCU_KAPSAMI = {
+  calisan: 'oturumlar-ipucu-calisan',
+  bekleyen: 'oturumlar-ipucu-bekleyen',
+  takilan: 'oturumlar-ipucu-takilan',
+  anahtar: 'oturumlar-ipucu-anahtar',
+} as const
 const PANEL = 'oturumlar'
 const KOMUT = 'oturumlar'
 /** Bir seferde gösterilen satır. */
@@ -889,6 +899,22 @@ async function panelKapandi($: EngineInterface): Promise<void> {
   await onbellegiKaydet($, await $.clock.now())
 }
 
+/**
+ * Masaüstünde yan panelin tamamını (konuşmanın yanındaki Dosyalar, Değişiklikler, Terminal… sekmeleri) gizler:
+ * kullanıcı kararı 18 Ara — anahtar kapanınca Oturumlar paneliyle birlikte yan panel de gizlensin. Eklenti
+ * API'sinde bunun karşılığı yok; uygulamanın kendi görünüm aracı (`ccd_view` `close_pane` "all") çağrılır: sekmeleri
+ * KAPATMAZ, yalnız gizler. Panel yeniden açılınca uygulama yan paneli kendisi açar. Terminalde ya da araç
+ * yoksa sessizce geçer.
+ */
+async function yanPaneliGizle($: EngineInterface): Promise<void> {
+  try {
+    if (!(await $.session.surfaces()).includes('desktop')) return
+    await $.mcp.call('ccd_view', 'close_pane', { pane: 'all' })
+  } catch {
+    // Araç bu oturumda yok ya da reddetti: panel yine kapandı, yan panel olduğu gibi kalır.
+  }
+}
+
 /** Araç çubuğundaki düğme ya da `/oturumlar`: yandaki Oturumlar panelini açar ya da kapatır. */
 async function paneliAcKapa($: EngineInterface): Promise<void> {
   let m = await metinleriAl($)
@@ -896,6 +922,7 @@ async function paneliAcKapa($: EngineInterface): Promise<void> {
     if (await read($, acik)) {
       await $.ui.close({ id: PANEL })
       await panelKapandi($)
+      await yanPaneliGizle($)
       return
     }
     m = await diliGuncelle($, true)
@@ -1246,8 +1273,18 @@ export const register: Register = on => {
     }
     const { Box, Text, Button, Svg } = $.ui.resolve(e)
     const durum = m.panelDurumu[acikMi ? 'acik' : 'kapali']
+    /**
+     * Sembolün anlamı (17 Ara isteği): fare sembolün üzerine gelince hapın sağında belirir. Sembol düğmenin
+     * İÇİNDE (`hover.scope` ile işaretli; tıklanmaya devam eder), açıklama DIŞINDA: motor düğme içinde açılan
+     * kutuyu reddediyor, bant tek satır olduğundan üstte yüzen kart da banda kırpılır.
+     */
+    const ipucu = (kapsam: string, metin: string) => (
+      <Box display="none" hover={{ scope: kapsam, display: 'flex' }} paddingX="xs" paddingY={0} backgroundColor={DUGME_UZERINDE}>
+        <Text size="caption">{metin}</Text>
+      </Box>
+    )
     return (
-      <Box flexDirection="row" alignItems="center">
+      <Box flexDirection="row" alignItems="center" gap="xs">
         <Button key="cubuk-oturumlar" plain label={[m.oturumlar, ...sayac].join(' ')} onPress={() => paneliAcKapa($)}>
           <Box
             key="cubuk-oturumlar-kutu"
@@ -1265,23 +1302,35 @@ export const register: Register = on => {
               {m.oturumlar}
             </Text>
             {ozet.calisan > 0 && (
-              <Text size="caption" weight="semibold" color="suggestion">
-                {`↻${ozet.calisan}`}
-              </Text>
+              <Box hover={{ scope: IPUCU_KAPSAMI.calisan }}>
+                <Text size="caption" weight="semibold" color="suggestion">
+                  {`↻${ozet.calisan}`}
+                </Text>
+              </Box>
             )}
             {ozet.bekleyen > 0 && (
-              <Text size="caption" weight="semibold" color="warning">
-                {`⌛${ozet.bekleyen}`}
-              </Text>
+              <Box hover={{ scope: IPUCU_KAPSAMI.bekleyen }}>
+                <Text size="caption" weight="semibold" color="warning">
+                  {`⌛${ozet.bekleyen}`}
+                </Text>
+              </Box>
             )}
             {ozet.takilan > 0 && (
-              <Text size="caption" weight="bold" color="error">
-                {`⚠${ozet.takilan}`}
-              </Text>
+              <Box hover={{ scope: IPUCU_KAPSAMI.takilan }}>
+                <Text size="caption" weight="bold" color="error">
+                  {`⚠${ozet.takilan}`}
+                </Text>
+              </Box>
             )}
-            <Svg source={anahtarSvg(acikMi, simdi - sonAnahtarZamani < KAYMA_MS)} alt={durum} width={22} height={12} />
+            <Box hover={{ scope: IPUCU_KAPSAMI.anahtar }}>
+              <Svg source={anahtarSvg(acikMi, simdi - sonAnahtarZamani < KAYMA_MS)} alt={durum} width={22} height={12} />
+            </Box>
           </Box>
         </Button>
+        {ozet.calisan > 0 && ipucu(IPUCU_KAPSAMI.calisan, m.sayacIpucu.calisan(ozet.calisan))}
+        {ozet.bekleyen > 0 && ipucu(IPUCU_KAPSAMI.bekleyen, m.sayacIpucu.bekleyen(ozet.bekleyen))}
+        {ozet.takilan > 0 && ipucu(IPUCU_KAPSAMI.takilan, m.sayacIpucu.takilan(ozet.takilan))}
+        {ipucu(IPUCU_KAPSAMI.anahtar, m.anahtarIpucu[acikMi ? 'acik' : 'kapali'])}
         <Box flexGrow={1} />
         <Button key="cubuk-ok" plain label={m.cubuguKapat} onPress={() => cubuguKapatAc($, true)}>
           <Text size="caption" dimColor>

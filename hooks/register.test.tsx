@@ -5,7 +5,7 @@
 
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { ConfigRow, FsEntry, On } from 'claude-code'
+import type { ConfigRow, FsEntry, On, RenderSurface } from 'claude-code'
 
 const BANT = {
   plugin: 'arac-cubugu',
@@ -115,6 +115,8 @@ type Kayitlar = {
   yerelBildirimler: { metin: string; baslik?: string; anahtar?: string }[]
   sesler: string[]
   komutlar: { name: string; description?: string }[]
+  /** Eklentinin çağırdığı MCP araçları (uygulamanın görünüm aracı dahil). */
+  mcpCagrilari: { server: string; tool: string; args: Record<string, unknown> }[]
 }
 
 /** Dil kaynakları: değiştirilebilir, sonraki dil okuması yeni değeri görür. */
@@ -134,6 +136,8 @@ type Secenekler = {
   ortamDegiskenleri?: Record<string, string>
   /** Depoda baştan duranlar (önceki oturumların kalıcı tercihleri). */
   depo?: Record<string, unknown>
+  /** Oturumun çizildiği yüzeyler (`$.session.surfaces()`); varsayılan masaüstü. */
+  yuzeyler?: RenderSurface[]
 }
 
 /** Sahte Windows ortamı: dosya ağacı, ortam değişkenleri, saat, depo, süreç, panel, bildirimler ve ses. */
@@ -148,6 +152,7 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
     yerelBildirimler: [],
     sesler: [],
     komutlar: [],
+    mcpCagrilari: [],
   }
   const dil: DilKaynaklari = {
     masaustu: secenek.masaustu === undefined ? { locale: 'tr' } : secenek.masaustu,
@@ -163,6 +168,7 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
   on('session.root', () => ({ value: KLASOR }))
   on('session.id', () => ({ value: BU_CLI }))
+  on('session.surfaces', () => ({ value: secenek.yuzeyler ?? ['desktop'] }))
   on('command.register', (_, e) => {
     kayitlar.komutlar.push({ name: e.name, description: e.description })
     return { value: { command: e.name } }
@@ -185,6 +191,10 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
   on('ui.status', (_, e) => {
     kayitlar.durumSatirlari.push(e.text)
     return { value: undefined }
+  })
+  on('mcp.call', (_, e) => {
+    kayitlar.mcpCagrilari.push({ server: e.server, tool: e.tool, args: e.args })
+    return { value: { content: [], isError: false } }
   })
   on('ui.notify', (_, e) => {
     kayitlar.yerelBildirimler.push({ metin: e.text, baslik: e.title, anahtar: e.key })
@@ -367,6 +377,54 @@ test('terminalde çubuk tek satırlık yazı: basınca ters renk; yazı paneli a
   expect(acikCizim).not.toContain('"inverse":true')
   await bant.pointer({ type: 'up', x: 2, y: 0, button: 'left' })
   expect(ortam.kapanan.at(-1)).toBe('oturumlar')
+  await bant.unmount()
+})
+
+test('masaüstünde sembolün üzerine gelince anlamı hapın yanında belirir: sembol düğmede, açıklama dışında', async ($, on) => {
+  const ortam = await kur($, on)
+  await ortam.saat.settle()
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  // Sembol düğmenin içinde, yalnız `scope` ile işaretli (motor düğme içinde açılan kutuyu reddediyor)
+  const dugme = JSON.stringify((await bant.find({ key: 'cubuk-oturumlar' }))?.children)
+  expect(dugme).toContain('"scope":"oturumlar-ipucu-calisan"')
+  expect(dugme).toContain('"scope":"oturumlar-ipucu-anahtar"')
+  expect(dugme).not.toContain('"display"')
+  expect(dugme).not.toContain('oturum çalışıyor')
+  // Açıklama düğmenin dışında, gizli; aynı gruptaki sembolün üzerine gelince görünür
+  const agac = JSON.stringify(await bant.drawn())
+  expect(agac).toContain('"hover":{"scope":"oturumlar-ipucu-calisan","display":"flex"}')
+  expect(await bant.find({ type: 'Text', text: '1 oturum çalışıyor' })).toBeDefined()
+  expect(await bant.find({ type: 'Text', text: 'Panel kapalı: tıklayınca açılır' })).toBeDefined()
+  // Sayaç olmayan sembolün açıklaması da yok
+  expect(await bant.find({ type: 'Text', text: /takıldı \(uzun/ })).toBeUndefined()
+  await bant.unmount()
+})
+
+test('masaüstünde anahtar kapanınca panel kapanır ve yan panelin tamamı gizlenir; açınca panel geri gelir', async ($, on) => {
+  const ortam = await kur($, on)
+  await ortam.saat.settle()
+  const bant = await $.ui.mount({ ...BANT, surface: 'desktop' })
+  await bant.press({ key: 'cubuk-oturumlar' })
+  expect(ortam.acilan).toEqual(['oturumlar'])
+  // Açarken uygulamanın görünüm aracı çağrılmaz (uygulama yan paneli kendisi açar)
+  expect(ortam.mcpCagrilari).toEqual([])
+  await bant.press({ key: 'cubuk-oturumlar' })
+  expect(ortam.kapanan).toEqual(['oturumlar'])
+  expect(ortam.mcpCagrilari).toEqual([{ server: 'ccd_view', tool: 'close_pane', args: { pane: 'all' } }])
+  // Yeniden açınca panel gelir; yan panel için ek çağrı yok
+  await bant.press({ key: 'cubuk-oturumlar' })
+  expect(ortam.acilan).toEqual(['oturumlar', 'oturumlar'])
+  expect(ortam.mcpCagrilari.length).toBe(1)
+  await bant.unmount()
+})
+
+test('terminal oturumunda anahtar kapanınca yalnız panel kapanır; uygulamanın görünüm aracı çağrılmaz', async ($, on) => {
+  const ortam = await kur($, on, { yuzeyler: ['terminal'] })
+  const { bant, panel } = await paneliAc($, ortam.saat, 'terminal')
+  await panel.unmount()
+  await $.command.run({ command: 'oturumlar', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect(ortam.kapanan).toEqual(['oturumlar'])
+  expect(ortam.mcpCagrilari).toEqual([])
   await bant.unmount()
 })
 

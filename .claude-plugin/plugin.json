@@ -1,6 +1,6 @@
 {
   "name": "arac-cubugu",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "İstem kutusunun üstünde araç çubuğu: seçili projenin masaüstü ve terminal oturumları durum, sayaç, bildirim, takılma ve çakışma uyarısı, sabitleme, not ve gruplamayla. Yazılar Claude'un arayüz dilinde.",
   "author": { "name": "serkanxx" },
   "license": "MIT",

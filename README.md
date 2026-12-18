@@ -48,12 +48,15 @@ Kurulumdan sonra yeni bir oturum açın. / Start a new session after installing.
   koyulaşır, yazısı temanın renginde (açık temada siyah). Düğmenin içindeki **aç-kapa anahtarı** panelin durumunu
   gösterir (topuz kayarak yer değiştirir). Terminalde aynı satır yazıyla çizilir; basınca yazı ters renk
   olur. `/oturumlar` komutu da paneli açar / kapatır (çubuk kapalıysa onu da geri getirir). Paneldeki
-  süzgeç tüm sayıyı gösterir.
+  süzgeç tüm sayıyı gösterir. Masaüstünde fare bir sembolün (↻, ⌛, ⚠ ya da anahtar) üzerine gelince anlamı
+  hapın sağında yazar. Masaüstünde anahtar (ya da `/oturumlar`) paneli kapatınca yan panelin tamamı da
+  gizlenir (Dosyalar, Değişiklikler, Terminal… sekmeleri kapatılmaz, yalnız gizlenir); açınca Oturumlar
+  paneli geri gelir.
 - **Sağdaki ▾**: çubuğu tamamen kapatır (bant hiç çizilmez). Masaüstünde istem kutusunun altındaki satırda **▴** ve
   durum yazısı (ör. `▴ Oturumlar: 2 çalışıyor`) tek düğme olur, neresine tıklanırsa çubuk geri gelir;
   terminalde istem kutusunun sağında renkli **▴** kalır.
   Ok görünmezse sohbette sağ tıklayıp **Oturumlar çubuğunu göster** seçilir ya da `/oturumlar` yazılır.
-- Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.5`).
+- Panelin en altındaki soluk yazı çalışan sürümü gösterir (ör. `arac-cubugu 0.4.6`).
 
 - Panelde en üstte **arama** kutusu: başlık, durum, hesap, e-posta, worktree, not; Türkçe harf,
   büyük-küçük harf ve sözcük sırası fark etmez. Durum sözcükleri seçili dilde ve İngilizce aranır. Yazı varken

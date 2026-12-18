@@ -1312,7 +1312,7 @@ type EkMetinler = {
   onayBekliyor: (ad: string) => string
 }
 
-export type Metinler = TemelMetinler & EkMetinler
+export type Metinler = TemelMetinler & EkMetinler & IpucuMetinleri
 
 const EK: Record<Dil, EkMetinler> = {
   en: {
@@ -1861,6 +1861,147 @@ const EK: Record<Dil, EkMetinler> = {
   },
 }
 
+// ---------------------------------------------------------------- 0.4.6 eklemeleri
+// Çubuktaki sembollerin açıklamaları: fare sembolün üzerine gelince hapın yanında belirir (17 Ara isteği).
+
+type IpucuMetinleri = {
+  /** Sayaç sembolleri: ↻ çalışan, ⌛ son 7 günde tamamlanmayan (çubuk yalnız bunları sayar), ⚠ takılan. */
+  sayacIpucu: { calisan: (n: number) => string; bekleyen: (n: number) => string; takilan: (n: number) => string }
+  /** Aç-kapa anahtarı: panelin durumu ve tıklayınca ne olacağı. */
+  anahtarIpucu: { acik: string; kapali: string }
+}
+
+const IPUCU: Record<Dil, IpucuMetinleri> = {
+  en: {
+    sayacIpucu: {
+      calisan: n => `${n} session${n === 1 ? '' : 's'} running`,
+      bekleyen: n => `${n} session${n === 1 ? '' : 's'} not finished (last 7 days)`,
+      takilan: n => `${n} session${n === 1 ? '' : 's'} stuck (waiting too long)`,
+    },
+    anahtarIpucu: { acik: 'Panel open: click to close', kapali: 'Panel closed: click to open' },
+  },
+  tr: {
+    sayacIpucu: {
+      calisan: n => `${n} oturum çalışıyor`,
+      bekleyen: n => `${n} oturum tamamlanmadı (son 7 gün)`,
+      takilan: n => `${n} oturum takıldı (uzun süredir bekliyor)`,
+    },
+    anahtarIpucu: { acik: 'Panel açık: tıklayınca kapanır', kapali: 'Panel kapalı: tıklayınca açılır' },
+  },
+  de: {
+    sayacIpucu: {
+      calisan: n => (n === 1 ? '1 Sitzung läuft' : `${n} Sitzungen laufen`),
+      bekleyen: n => `${n} ${n === 1 ? 'Sitzung' : 'Sitzungen'} nicht abgeschlossen (letzte 7 Tage)`,
+      takilan: n => (n === 1 ? '1 Sitzung hängt (wartet zu lange)' : `${n} Sitzungen hängen (warten zu lange)`),
+    },
+    anahtarIpucu: { acik: 'Bereich geöffnet: zum Schließen klicken', kapali: 'Bereich geschlossen: zum Öffnen klicken' },
+  },
+  fr: {
+    sayacIpucu: {
+      calisan: n => `${n} session${n > 1 ? 's' : ''} en cours`,
+      bekleyen: n => `${n} session${n > 1 ? 's' : ''} non terminée${n > 1 ? 's' : ''} (7 derniers jours)`,
+      takilan: n => `${n} session${n > 1 ? 's' : ''} bloquée${n > 1 ? 's' : ''} (attente trop longue)`,
+    },
+    anahtarIpucu: { acik: 'Panneau ouvert : cliquer pour fermer', kapali: 'Panneau fermé : cliquer pour ouvrir' },
+  },
+  es: {
+    sayacIpucu: {
+      calisan: n => `${n} ${n === 1 ? 'sesión' : 'sesiones'} en curso`,
+      bekleyen: n => `${n} ${n === 1 ? 'sesión sin terminar' : 'sesiones sin terminar'} (últimos 7 días)`,
+      takilan: n => `${n} ${n === 1 ? 'sesión atascada' : 'sesiones atascadas'} (esperando demasiado)`,
+    },
+    anahtarIpucu: { acik: 'Panel abierto: haz clic para cerrar', kapali: 'Panel cerrado: haz clic para abrir' },
+  },
+  it: {
+    sayacIpucu: {
+      calisan: n => `${n} ${n === 1 ? 'sessione' : 'sessioni'} in corso`,
+      bekleyen: n => `${n} ${n === 1 ? 'sessione non terminata' : 'sessioni non terminate'} (ultimi 7 giorni)`,
+      takilan: n => `${n} ${n === 1 ? 'sessione bloccata' : 'sessioni bloccate'} (in attesa da troppo)`,
+    },
+    anahtarIpucu: { acik: 'Pannello aperto: fai clic per chiudere', kapali: 'Pannello chiuso: fai clic per aprire' },
+  },
+  pt: {
+    sayacIpucu: {
+      calisan: n => `${n} ${n === 1 ? 'sessão' : 'sessões'} em execução`,
+      bekleyen: n => `${n} ${n === 1 ? 'sessão não concluída' : 'sessões não concluídas'} (últimos 7 dias)`,
+      takilan: n => `${n} ${n === 1 ? 'sessão travada' : 'sessões travadas'} (esperando demais)`,
+    },
+    anahtarIpucu: { acik: 'Painel aberto: clique para fechar', kapali: 'Painel fechado: clique para abrir' },
+  },
+  nl: {
+    sayacIpucu: {
+      calisan: n => (n === 1 ? '1 sessie loopt' : `${n} sessies lopen`),
+      bekleyen: n => `${n} ${n === 1 ? 'sessie' : 'sessies'} niet voltooid (laatste 7 dagen)`,
+      takilan: n => (n === 1 ? '1 sessie hangt (wacht te lang)' : `${n} sessies hangen (wachten te lang)`),
+    },
+    anahtarIpucu: { acik: 'Paneel open: klik om te sluiten', kapali: 'Paneel gesloten: klik om te openen' },
+  },
+  ru: {
+    sayacIpucu: {
+      calisan: n => `Сеансы выполняются: ${n}`,
+      bekleyen: n => `Сеансы не завершены (последние 7 дней): ${n}`,
+      takilan: n => `Сеансы зависли (слишком долго ждут): ${n}`,
+    },
+    anahtarIpucu: { acik: 'Панель открыта: нажмите, чтобы закрыть', kapali: 'Панель закрыта: нажмите, чтобы открыть' },
+  },
+  uk: {
+    sayacIpucu: {
+      calisan: n => `Сеанси виконуються: ${n}`,
+      bekleyen: n => `Сеанси не завершені (останні 7 днів): ${n}`,
+      takilan: n => `Сеанси зависли (надто довго чекають): ${n}`,
+    },
+    anahtarIpucu: { acik: 'Панель відкрита: натисніть, щоб закрити', kapali: 'Панель закрита: натисніть, щоб відкрити' },
+  },
+  ja: {
+    sayacIpucu: {
+      calisan: n => `実行中のセッション: ${n}`,
+      bekleyen: n => `未完了のセッション (過去 7 日): ${n}`,
+      takilan: n => `停滞しているセッション (待ち時間が長すぎる): ${n}`,
+    },
+    anahtarIpucu: { acik: 'パネル: 開 (クリックで閉じる)', kapali: 'パネル: 閉 (クリックで開く)' },
+  },
+  ko: {
+    sayacIpucu: {
+      calisan: n => `실행 중인 세션: ${n}`,
+      bekleyen: n => `완료되지 않은 세션 (최근 7일): ${n}`,
+      takilan: n => `멈춘 세션 (너무 오래 대기 중): ${n}`,
+    },
+    anahtarIpucu: { acik: '패널 열림: 클릭하면 닫힘', kapali: '패널 닫힘: 클릭하면 열림' },
+  },
+  'zh-Hans': {
+    sayacIpucu: {
+      calisan: n => `运行中的会话：${n}`,
+      bekleyen: n => `未完成的会话（最近 7 天）：${n}`,
+      takilan: n => `卡住的会话（等待过久）：${n}`,
+    },
+    anahtarIpucu: { acik: '面板已打开：点击关闭', kapali: '面板已关闭：点击打开' },
+  },
+  'zh-Hant': {
+    sayacIpucu: {
+      calisan: n => `執行中的工作階段：${n}`,
+      bekleyen: n => `未完成的工作階段（最近 7 天）：${n}`,
+      takilan: n => `卡住的工作階段（等待過久）：${n}`,
+    },
+    anahtarIpucu: { acik: '面板已開啟：點擊關閉', kapali: '面板已關閉：點擊開啟' },
+  },
+  hi: {
+    sayacIpucu: {
+      calisan: n => `चल रहे सत्र: ${n}`,
+      bekleyen: n => `अधूरे सत्र (पिछले 7 दिन): ${n}`,
+      takilan: n => `अटके सत्र (बहुत देर से प्रतीक्षा): ${n}`,
+    },
+    anahtarIpucu: { acik: 'पैनल खुला: बंद करने के लिए क्लिक करें', kapali: 'पैनल बंद: खोलने के लिए क्लिक करें' },
+  },
+  id: {
+    sayacIpucu: {
+      calisan: n => `${n} sesi berjalan`,
+      bekleyen: n => `${n} sesi belum selesai (7 hari terakhir)`,
+      takilan: n => `${n} sesi macet (menunggu terlalu lama)`,
+    },
+    anahtarIpucu: { acik: 'Panel terbuka: klik untuk menutup', kapali: 'Panel tertutup: klik untuk membuka' },
+  },
+}
+
 const TEMEL: Record<Dil, TemelMetinler> = {
   en,
   tr,
@@ -1881,7 +2022,7 @@ const TEMEL: Record<Dil, TemelMetinler> = {
 }
 
 export const METINLER = Object.fromEntries(
-  (Object.keys(TEMEL) as Dil[]).map(dil => [dil, { ...TEMEL[dil], ...EK[dil] }]),
+  (Object.keys(TEMEL) as Dil[]).map(dil => [dil, { ...TEMEL[dil], ...EK[dil], ...IPUCU[dil] }]),
 ) as Record<Dil, Metinler>
 
 export const DILLER = Object.keys(METINLER) as Dil[]
