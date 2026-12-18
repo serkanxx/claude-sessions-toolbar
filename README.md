@@ -1,11 +1,48 @@
 # claude-sessions-toolbar (`arac-cubugu`)
 
+**See every Claude Code session of your project in one place — across all the Claude accounts you use on
+this computer — and jump into any of them with one click.**
+
 A Claude Code plugin (a "mod") that adds a small toolbar above the prompt box, in the Code tab of Claude
 Desktop and in Claude Code in the terminal. Its **Sessions** button opens a side panel that lists the
-current project's desktop and terminal sessions, including those of other accounts signed in on this
-computer, with their status, a search box and click-to-open.
+current project's desktop and terminal sessions with their status, a search box and click-to-open.
 
 Unofficial community plugin; not made or endorsed by Anthropic.
+
+## Why
+
+- **Several accounts, one list.** If you sign in to Claude with more than one account on the same computer
+  (for example a personal and a work account, or several team seats), each account normally only sees its
+  own sessions. This panel reads the session records of **every account signed in on this computer** and
+  shows them together, each account in its own color. Click a session of another account and it opens in
+  Claude Desktop under the account you are using now, with the same conversation, so you can carry on
+  where the other account left off.
+- **Know what is still running.** See at a glance which sessions are running, which stopped and wait for
+  you, which are stuck waiting for approval, and which finished.
+- **Avoid stepping on yourself.** When two open sessions edit the same uncommitted file, both rows warn you.
+- **Nothing leaves your machine.** The plugin only reads local files; it sends nothing over the network.
+
+## Quick start
+
+1. Install it (below) and start a new session.
+2. Click **Sessions** above the prompt box. The side panel lists this project's sessions, from all
+   accounts on this computer.
+3. Click a row to open that session; click its status icon to mark it by hand; use 📌 ✎ ⊘ to pin, note
+   or hide it.
+
+## Using several accounts on one computer
+
+- Sign in to Claude Desktop (or Claude Code in the terminal) with each account at least once on this
+  computer. Their desktop sessions are kept under `%APPDATA%\Claude\claude-code-sessions\`, one folder per
+  account, and the panel lists them all for the project you have open.
+- Rows show the account in color: the part of its e-mail before @, or "This account" / "Other account …"
+  when no e-mail is found locally. Double-click an unnamed account in the **Accounts** row to name it.
+- **This account's** desktop sessions open directly in Claude Desktop. **Another account's** desktop
+  session opens in Claude Desktop too, attached to the account signed in now (`claude --resume <id>
+  --desktop`); both accounts then share the same conversation file. Terminal sessions open in a new
+  terminal window.
+- Group the list by **Account** to see each account's sessions together.
+- Only accounts signed in on this computer are listed; sessions on other computers or in the cloud are not.
 
 ## Install
 
