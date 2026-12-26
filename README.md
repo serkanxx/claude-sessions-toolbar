@@ -33,8 +33,8 @@ Unofficial community plugin; not made or endorsed by Anthropic.
 ## Using several accounts on one computer
 
 - Sign in to Claude Desktop (or Claude Code in the terminal) with each account at least once on this
-  computer. Their desktop sessions are kept under `%APPDATA%\Claude\claude-code-sessions\`, one folder per
-  account, and the panel lists them all for the project you have open.
+  computer. Their desktop sessions are kept in Claude Desktop's data folder, under `claude-code-sessions\`,
+  one folder per account, and the panel lists them all for the project you have open.
 - Rows show the account in color: the part of its e-mail before @, or "This account" / "Other account …"
   when no e-mail is found locally. Double-click an unnamed account in the **Accounts** row to name it.
 - **This account's** desktop sessions open directly in Claude Desktop. **Another account's** desktop
@@ -121,7 +121,7 @@ Start a new session after installing.
   two addresses share the part before @, both are shown in full. An account with no e-mail found reads
   "This account" or "Other account …"; double-click it in the **Accounts** row to give it a name, which
   then shows on all its rows.
-- The dim line at the bottom of the panel shows the running version (for example `arac-cubugu 0.4.6`).
+- The dim line at the bottom of the panel shows the running version (for example `arac-cubugu 0.4.7`).
 
 A session counts as finished only when the app's own turn summary says so; older sessions without that
 summary show as not finished. Archived sessions are not listed.
@@ -150,10 +150,14 @@ or within 30 seconds while the panel is open.
 
 Everything stays on this computer; the mod sends nothing over the network.
 
-- Reads: `%APPDATA%\Claude\claude-code-sessions\` (desktop session records of all accounts),
+- Reads: `claude-code-sessions\` in Claude Desktop's data folder (desktop session records of all accounts),
   `~/.claude/sessions/` (running sessions), `~/.claude/projects/<project>/*.jsonl` (terminal sessions),
   `~/.claude.json`, `~/.claude.json.backup` and `~/.claude/backups/` (only the accounts' e-mail and name).
-- For the language it reads `%APPDATA%\Claude\config.json` (only the UI language, `locale`), Claude
+- Claude Desktop's data folder on Windows depends on the installation, so three places are checked:
+  `%APPDATA%\Claude`, `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude` and
+  `%LOCALAPPDATA%\Claude-Data\claude_*`. The one whose `config.json` changed last is used, for the session
+  records and the UI language alike; if none has that file, `%APPDATA%\Claude` is used.
+- For the language it reads `config.json` in that folder (only the UI language, `locale`), Claude
   Code's `language` setting and `~/.claude/settings.json` (only `language`), `LC_ALL`, `LC_MESSAGES` and
   `LANG`. No other field of these files is kept. When the operating system's language list is needed (rule
   above), it is asked once: `reg query "HKCU\Control Panel\International\User Profile" /v Languages` (on

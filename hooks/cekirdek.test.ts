@@ -15,6 +15,7 @@ import {
   kopyaKoku,
   masaustuOzetiYap,
   masaustuParcalarindanOzet,
+  masaustuVeriKlasorunuBul,
   ONBELLEK_SURUMU,
   onbellegiCoz,
   sonDeger,
@@ -178,6 +179,61 @@ async function tamTara(okuyucu: Okuyucu, butce = 5) {
   }
   return { sonuc, onbellek, adim }
 }
+
+// ---------------------------------------------------------------- masaüstü veri klasörü
+
+const GEZICI = '/ev/Roaming'
+const YEREL = '/ev/Local'
+const ESKI_YER = `${GEZICI}/Claude`
+const PAKET_YERI = `${YEREL}/Packages/Claude_abc123/LocalCache/Roaming/Claude`
+const YENI_YER = `${YEREL}/Claude-Data/claude_abc123`
+
+/** Verilen yerlerde config.json bulunan diskte seçilen veri klasörü. */
+async function veriKlasoru(
+  ayarZamanlari: Record<string, number>,
+  { ek = {}, reddedilen = [], gezici = GEZICI }: { ek?: Record<string, Dosya>; reddedilen?: string[]; gezici?: string | null } = {},
+): Promise<string | null> {
+  const dosyalar: Record<string, Dosya> = { ...ek }
+  for (const [yer, degisim] of Object.entries(ayarZamanlari)) dosyalar[`${yer}/config.json`] = { degisim, metin: '{}' }
+  return masaustuVeriKlasorunuBul(sahteDisk(dosyalar, reddedilen).listele, '/', gezici ?? undefined, YEREL)
+}
+
+test('masaüstü veri klasörü: üç yerden config.json\'u en son değişen seçilir', async () => {
+  // Tek yerde varsa orası
+  expect(await veriKlasoru({ [ESKI_YER]: 10 })).toBe(ESKI_YER)
+  expect(await veriKlasoru({ [PAKET_YERI]: 10 })).toBe(PAKET_YERI)
+  expect(await veriKlasoru({ [YENI_YER]: 10 })).toBe(YENI_YER)
+  // Üçünde de varsa en yenisi: bakılma sırası sonucu değiştirmez
+  expect(await veriKlasoru({ [ESKI_YER]: 30, [PAKET_YERI]: 20, [YENI_YER]: 10 })).toBe(ESKI_YER)
+  expect(await veriKlasoru({ [ESKI_YER]: 10, [PAKET_YERI]: 30, [YENI_YER]: 20 })).toBe(PAKET_YERI)
+  expect(await veriKlasoru({ [ESKI_YER]: 20, [PAKET_YERI]: 10, [YENI_YER]: 30 })).toBe(YENI_YER)
+  // Aynı türden birden çok klasör
+  expect(await veriKlasoru({ [YENI_YER]: 10, [`${YEREL}/Claude-Data/claude_def456`]: 20 })).toBe(`${YEREL}/Claude-Data/claude_def456`)
+})
+
+test('masaüstü veri klasörü: config.json hiçbirinde yoksa %APPDATA%\\Claude; yalnız oturum klasörü olması seçtirmez', async () => {
+  expect(await veriKlasoru({})).toBe(ESKI_YER)
+  const kayitli = { [`${YENI_YER}/claude-code-sessions/h/o/local_a.json`]: { degisim: 99, metin: '{}' } }
+  expect(await veriKlasoru({}, { ek: kayitli })).toBe(ESKI_YER)
+  expect(await veriKlasoru({ [PAKET_YERI]: 1 }, { ek: kayitli })).toBe(PAKET_YERI)
+  // %APPDATA% bilinmiyorsa: bulunan öbür yer; o da yoksa masaüstü uygulaması yok sayılır
+  expect(await veriKlasoru({ [YENI_YER]: 10 }, { gezici: null })).toBe(YENI_YER)
+  expect(await veriKlasoru({}, { gezici: null })).toBeNull()
+  // Başka uygulamaların klasörleri ve açıklama dosyası sayılmaz
+  const yabanci = {
+    [`${YEREL}/Packages/BaskaClaude_x/LocalCache/Roaming/Claude`]: 50,
+    [`${YEREL}/Claude-Data/yedek_claude_x`]: 60,
+  }
+  expect(await veriKlasoru({ ...yabanci, [ESKI_YER]: 10 }, { ek: { [`${YEREL}/Claude-Data/README.txt`]: { degisim: 70, metin: '' } } })).toBe(ESKI_YER)
+})
+
+test('masaüstü veri klasörü: okunamayan yer atlanır, öbürlerine yine bakılır', async () => {
+  expect(await veriKlasoru({ [YENI_YER]: 10 }, { reddedilen: [`${YEREL}/Packages`, ESKI_YER] })).toBe(YENI_YER)
+  expect(await veriKlasoru({ [ESKI_YER]: 10, [YENI_YER]: 20 }, { reddedilen: [YENI_YER] })).toBe(ESKI_YER)
+  expect(await veriKlasoru({ [ESKI_YER]: 10 }, { reddedilen: [`${YEREL}/Packages`, `${YEREL}/Claude-Data`] })).toBe(ESKI_YER)
+})
+
+// ---------------------------------------------------------------- tarama
 
 test('üst düzey alanlar iç içe nesnelerdeki aynı adlı alanlara karışmaz', () => {
   const metin = kayit({ sessionId: 'local_z', spawnedFrom: { title: 'iç', sessionId: 'iç' }, title: 'dış', folderPlace: { cwd: '/iç' }, cwd: '/dış' })

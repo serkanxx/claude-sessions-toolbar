@@ -48,9 +48,15 @@ const CLI_BITTI = '33333333-0000-4000-8000-000000000003'
 const CLI_DIGER1 = '44444444-0000-4000-8000-000000000004'
 const CLI_DIGER2 = '55555555-0000-4000-8000-000000000005'
 const CLI_T = '66666666-0000-4000-8000-000000000006'
-const D = '/ev/AppData/Roaming/Claude/claude-code-sessions'
+const L_ESKI = 'local_77777777-7777-4777-8777-777777777777'
+const CLI_ESKI = '77777777-0000-4000-8000-000000000007'
+/** Claude Desktop'ın veri klasörü kuruluma göre üç yerden birinde; testlerin çoğu ilkini kullanır. */
+const MASAUSTU = '/ev/AppData/Roaming/Claude'
+const MASAUSTU_PAKET = '/ev/AppData/Local/Packages/Claude_abc123/LocalCache/Roaming/Claude'
+const MASAUSTU_YENI = '/ev/AppData/Local/Claude-Data/claude_abc123'
+const D = `${MASAUSTU}/claude-code-sessions`
 /** Claude Desktop'ın ayar dosyası: arayüz dili `locale` burada (gerçeğinde yanında başka alanlar da var). */
-const MASAUSTU_AYARLARI = '/ev/AppData/Roaming/Claude/config.json'
+const MASAUSTU_AYARLARI = `${MASAUSTU}/config.json`
 const TERMINAL_CANLI = '/ev/.claude/sessions/200.json'
 const KLASOR = 'C:\\p\\proje'
 const ORTAK_DOSYA = 'C:\\p\\proje\\src\\ortak.ts'
@@ -85,13 +91,15 @@ const TERMINAL_TRANSKRIPT = [
   '',
 ].join('\n')
 
-function temelDosyalar(): Record<string, string> {
+/** Ortak ağaç; masaüstü oturum kayıtları `masaustu` veri klasöründe. */
+function temelDosyalar(masaustu: string): Record<string, string> {
+  const kayitlar = `${masaustu}/claude-code-sessions`
   return {
     '/ev/.claude/sessions/100.json': j({ pid: 100, sessionId: BU_CLI, cwd: KLASOR, entrypoint: 'claude-desktop', hostSessionId: L_BU, status: 'busy', name: 'Bu oturum', updatedAt: T }),
-    [`${D}/${HESAP_BU}/org1/${L_BU}.json`]: kayit(L_BU, BU_CLI, 'Bu oturum', T - 1000),
-    [`${D}/${HESAP_BU}/org1/${L_BITTI}.json`]: kayit(L_BITTI, CLI_BITTI, 'Biten iş', T - 2000, ozet('completed', 'u1', '3 test geçti')),
-    [`${D}/${HESAP_DIGER}/org2/${L_DIGER1}.json`]: kayit(L_DIGER1, CLI_DIGER1, 'Başka hesap işi', T - 3000, ozet('blocked', 'u2', 'push bekliyor', 'Push edeyim mi?')),
-    [`${D}/${HESAP_DIGER}/org2/${L_DIGER2}.json`]: kayit(L_DIGER2, CLI_DIGER2, 'Başka hesap ikinci', T - 4000, ozet('completed', 'u3')),
+    [`${kayitlar}/${HESAP_BU}/org1/${L_BU}.json`]: kayit(L_BU, BU_CLI, 'Bu oturum', T - 1000),
+    [`${kayitlar}/${HESAP_BU}/org1/${L_BITTI}.json`]: kayit(L_BITTI, CLI_BITTI, 'Biten iş', T - 2000, ozet('completed', 'u1', '3 test geçti')),
+    [`${kayitlar}/${HESAP_DIGER}/org2/${L_DIGER1}.json`]: kayit(L_DIGER1, CLI_DIGER1, 'Başka hesap işi', T - 3000, ozet('blocked', 'u2', 'push bekliyor', 'Push edeyim mi?')),
+    [`${kayitlar}/${HESAP_DIGER}/org2/${L_DIGER2}.json`]: kayit(L_DIGER2, CLI_DIGER2, 'Başka hesap ikinci', T - 4000, ozet('completed', 'u3')),
     '/ev/.claude.json': j({ oauthAccount: { accountUuid: HESAP_BU, emailAddress: 'bu@ornek.test', displayName: 'Bu Kişi' }, mcpServers: {} }),
     [`/ev/.claude/projects/C--p-proje/${CLI_T}.jsonl`]: TERMINAL_TRANSKRIPT,
   }
@@ -121,7 +129,7 @@ type Kayitlar = {
 
 /** Dil kaynakları: değiştirilebilir, sonraki dil okuması yeni değeri görür. */
 type DilKaynaklari = {
-  /** Claude Desktop'ın ayar dosyası: `locale` Ayarlar'da seçilen dil; null: Claude Desktop kurulu değil. */
+  /** %APPDATA%\Claude\config.json: `locale` Ayarlar'da seçilen dil; null: dosya orada yok. */
   masaustu: { locale?: string } | null
   /** Windows'un tercih edilen dil listesi (`reg query … User Profile /v Languages`). */
   sistemDilleri: string[]
@@ -130,6 +138,12 @@ type DilKaynaklari = {
 type Secenekler = {
   reddedilenKlasor?: string
   masaustu?: { locale?: string } | null
+  /** Masaüstü oturum kayıtlarının bulunduğu veri klasörü; varsayılan %APPDATA%\Claude. */
+  masaustuYeri?: string
+  /** Ağaca eklenen dosyalar: yol → metin. */
+  ekDosyalar?: Record<string, string>
+  /** Dosyaların değişim zamanı: yol → epoch ms; verilmeyende sabit. */
+  zamanlar?: Record<string, number>
   sistemDilleri?: string[]
   /** Claude Code'un `language` ayarı (/config satırı). */
   dilAyari?: string
@@ -159,11 +173,21 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
     sistemDilleri: secenek.sistemDilleri ?? ['tr', 'en-US'],
   }
   /** Değiştirilebilir dosya ağacı ve `git status` çıktısı. */
-  const dosyalar = temelDosyalar()
+  const dosyalar = { ...temelDosyalar(secenek.masaustuYeri ?? MASAUSTU), ...secenek.ekDosyalar }
+  const zamanlar = { ...secenek.zamanlar }
+  const agac = (): Record<string, string> =>
+    dil.masaustu === null
+      ? dosyalar
+      : { ...dosyalar, [MASAUSTU_AYARLARI]: j({ ...dil.masaustu, 'oauth:tokenCache': 'okunmamali', userThemeMode: 'system' }) }
   const git = { cikti: '' }
   const saat = mock.clock(on, { now: T })
   mock.store(on, secenek.depo)
-  mock.env(on,{ USERPROFILE: 'C:\\ev', APPDATA: 'C:\\ev\\AppData\\Roaming', ...secenek.ortamDegiskenleri })
+  mock.env(on, {
+    USERPROFILE: 'C:\\ev',
+    APPDATA: 'C:\\ev\\AppData\\Roaming',
+    LOCALAPPDATA: 'C:\\ev\\AppData\\Local',
+    ...secenek.ortamDegiskenleri,
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
   on('session.root', () => ({ value: KLASOR }))
@@ -230,7 +254,7 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
     if (secenek.reddedilenKlasor && klasor === secenek.reddedilenKlasor) throw new Error('EACCES: erişim reddedildi')
     const onek = `${klasor}/`
     const girdiler = new Map<string, FsEntry>()
-    for (const [yol, metin] of Object.entries(dosyalar)) {
+    for (const [yol, metin] of Object.entries(agac())) {
       if (!yol.startsWith(onek)) continue
       const kalan = yol.slice(onek.length)
       const ad = kalan.split('/')[0] ?? ''
@@ -238,22 +262,19 @@ function ortamKur(on: On, secenek: Secenekler = {}) {
         ad,
         kalan.includes('/')
           ? { name: ad, kind: 'dir', size: 0, mtimeMs: 0, isLink: false }
-          : { name: ad, kind: 'file', size: metin.length, mtimeMs: T - 500 + metin.length, isLink: false },
+          : { name: ad, kind: 'file', size: metin.length, mtimeMs: zamanlar[yol] ?? T - 500 + metin.length, isLink: false },
       )
     }
+    // Olmayan klasör gerçek motorda da hatadır
+    if (girdiler.size === 0) throw new Error(`ENOENT: ${e.path}`)
     return { value: [...girdiler.values()] }
   })
   on('fs.read', (_, e) => {
-    const yol = duzYol(e.path)
-    if (yol === MASAUSTU_AYARLARI) {
-      if (dil.masaustu === null) throw new Error(`ENOENT: ${e.path}`)
-      return { value: j({ ...dil.masaustu, 'oauth:tokenCache': 'okunmamali', userThemeMode: 'system' }) }
-    }
-    const metin = dosyalar[yol]
+    const metin = agac()[duzYol(e.path)]
     if (metin === undefined) throw new Error(`ENOENT: ${e.path}`)
     return { value: e.offset === undefined ? metin : metin.slice(e.offset, e.offset + (e.length ?? metin.length)) }
   })
-  return { ...kayitlar, saat, dil, dosyalar, git }
+  return { ...kayitlar, saat, dil, dosyalar, zamanlar, git }
 }
 
 /** Terminal oturumunu (CLI_T) çalışır gösterir: kaydı `~/.claude/sessions` altında. */
@@ -908,6 +929,60 @@ test('aynı commit\'lenmemiş dosyayı değiştiren açık oturumlar çakışma 
   await panel.press({ key: 'yenile' })
   await ortam.saat.settle()
   expect(await panel.find({ type: 'Text', text: /başka oturum da değiştirdi/ })).toBeUndefined()
+  await panel.unmount()
+  await bant.unmount()
+})
+
+// ---------------------------------------------------------------- masaüstü veri klasörünün yeri
+
+const ayarMetni = (locale: string): string => j({ locale, 'oauth:tokenCache': 'okunmamali' })
+
+for (const [ad, yer] of [
+  ['Claude-Data', MASAUSTU_YENI],
+  ['Windows paketinin klasörü', MASAUSTU_PAKET],
+] as const) {
+  test(`Claude Desktop verisi ${ad} altındaysa bütün hesapların oturumları ve arayüz dili oradan okunur`, async ($, on) => {
+    const ortam = await kur($, on, { masaustu: null, masaustuYeri: yer, ekDosyalar: { [`${yer}/config.json`]: ayarMetni('de-DE') } })
+    const { bant, panel } = await paneliAc($, ortam.saat)
+    expect((await kartlar(panel)).sort()).toEqual(
+      [`ac-m:${L_BU}`, `ac-m:${L_BITTI}`, `ac-m:${L_DIGER1}`, `ac-m:${L_DIGER2}`, `ac-t:${CLI_T}`].sort(),
+    )
+    // Sistem dilleri Türkçe ve İngilizce: Almanca yalnız bu klasördeki config.json'dan gelebilir
+    expect(JSON.stringify(await bant.drawn())).toContain('Sitzungen')
+    await panel.unmount()
+    await bant.unmount()
+  })
+}
+
+test('iki yerde de config.json varsa en son değişen kullanılır: oturumlar da dil de oradan; öbürü değişince ona geçilir', async ($, on) => {
+  const yeniAyar = `${MASAUSTU_YENI}/config.json`
+  const ortam = await kur($, on, {
+    masaustu: { locale: 'tr' },
+    masaustuYeri: MASAUSTU_YENI,
+    ekDosyalar: {
+      [yeniAyar]: ayarMetni('de-DE'),
+      [`${D}/${HESAP_DIGER}/org2/${L_ESKI}.json`]: kayit(L_ESKI, CLI_ESKI, 'Eski yerde kalan', T - 5000, ozet('completed', 'u9')),
+    },
+    zamanlar: { [MASAUSTU_AYARLARI]: T - 2000, [yeniAyar]: T - 1000 },
+  })
+  const { bant, panel } = await paneliAc($, ortam.saat)
+  expect(await kartlar(panel)).toContain(`ac-m:${L_DIGER1}`)
+  expect(await kartlar(panel)).not.toContain(`ac-m:${L_ESKI}`)
+  expect(JSON.stringify(await bant.drawn())).toContain('Sitzungen')
+  ortam.zamanlar[MASAUSTU_AYARLARI] = T
+  await panel.press({ key: 'yenile' })
+  await ortam.saat.settle()
+  expect((await kartlar(panel)).sort()).toEqual([`ac-m:${L_ESKI}`, `ac-t:${CLI_T}`])
+  expect(JSON.stringify(await bant.drawn())).toContain('Oturumlar')
+  await panel.unmount()
+  await bant.unmount()
+})
+
+test('config.json hiçbir yerde yoksa oturumlar %APPDATA%\\Claude altından okunur', async ($, on) => {
+  const ortam = await kur($, on, { masaustu: null })
+  const { bant, panel } = await paneliAc($, ortam.saat)
+  expect(await kartlar(panel)).toContain(`ac-m:${L_BITTI}`)
+  expect(await kartlar(panel)).toContain(`ac-m:${L_DIGER1}`)
   await panel.unmount()
   await bant.unmount()
 })

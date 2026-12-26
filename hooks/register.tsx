@@ -43,6 +43,7 @@ import {
   hesapBilgileriniOku,
   kirliDosyalariCoz,
   kopyaKoku,
+  masaustuVeriKlasorunuBul,
   onbellegiCoz,
   pidleriCoz,
   projeIcinde,
@@ -79,7 +80,7 @@ import {
 import type { Metinler } from './metinler'
 
 /** Eklentinin sürümü (plugin.json'dakiyle aynı): panelin altında görünür, hangi kopyanın çalıştığı belli olsun. */
-const SURUM = '0.4.6'
+const SURUM = '0.4.7'
 /**
  * Çubuktaki sembollerin üzerine gelme grupları (`hover.scope`): sembol düğmenin içinde, açıklaması dışında;
  * aynı gruptaki öğeler birlikte yanar, gizli açıklama görünür.
@@ -345,10 +346,15 @@ async function sabitleriAl($: EngineInterface, simdi: number): Promise<Sabitler>
   const ozelKlasor = await $.env.get('CLAUDE_CONFIG_DIR')
   const claudeKlasoru = ozelKlasor || birlestir(ayrac, ev, '.claude')
   const yapilandirmaKlasoru = ozelKlasor || ev
+  // Oturum kayıtları ve arayüz dili aynı veri klasöründen okunur.
   let masaustuUygulamasi: string | null = null
   if (windowsMu) {
-    const appData = await $.env.get('APPDATA')
-    if (appData) masaustuUygulamasi = birlestir(ayrac, appData, 'Claude')
+    masaustuUygulamasi = await masaustuVeriKlasorunuBul(
+      okuyucuYap($, simdi, '').listele,
+      ayrac,
+      await $.env.get('APPDATA'),
+      await $.env.get('LOCALAPPDATA'),
+    )
   } else if (macMi && ev) {
     masaustuUygulamasi = birlestir(ayrac, ev, 'Library', 'Application Support', 'Claude')
   }

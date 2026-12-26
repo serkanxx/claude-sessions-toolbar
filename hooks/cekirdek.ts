@@ -1,8 +1,9 @@
 // Oturum tarayıcısının çekirdeği.
 //
-// Claude masaüstü uygulamasının oturum kayıtlarını (%APPDATA%\Claude\claude-code-sessions\<hesap>\<org>\local_*.json),
-// çalışan oturumların kayıt dosyalarını (~/.claude/sessions/<pid>.json) ve terminal transkriptlerini
-// (~/.claude/projects/<proje>/<oturum>.jsonl) okuyup seçili projenin oturumlarını durumlarıyla listeler.
+// Claude masaüstü uygulamasının oturum kayıtlarını (<veri klasörü>\claude-code-sessions\<hesap>\<org>\local_*.json;
+// klasörün yeri için bkz. masaustuVeriKlasorunuBul), çalışan oturumların kayıt dosyalarını
+// (~/.claude/sessions/<pid>.json) ve terminal transkriptlerini (~/.claude/projects/<proje>/<oturum>.jsonl)
+// okuyup seçili projenin oturumlarını durumlarıyla listeler.
 //
 // Dosya erişimi dışarıdan verilir (eklentide $.fs, denemede Node): burada yalnız ayrıştırma ve
 // birleştirme var; Node ya da DOM kullanılmaz. Okumalar artımlıdır: değişmeyen dosya (aynı boyut ve
@@ -31,7 +32,7 @@ export type TaramaOrtami = {
   ayrac: '\\' | '/'
   /** ~/.claude (ya da CLAUDE_CONFIG_DIR) */
   claudeKlasoru: string
-  /** %APPDATA%\Claude\claude-code-sessions; masaüstü uygulaması yoksa null */
+  /** Masaüstü uygulamasının veri klasöründeki claude-code-sessions; masaüstü uygulaması yoksa null */
   masaustuKlasoru: string | null
   /** Seçili projenin kökü (worktree'den ana klasöre indirgenmiş), özgün yazımla. */
   projeKoku: string
@@ -232,6 +233,49 @@ export function projeKlasorAdi(kok: string): string {
 export function sonParca(yol: string): string {
   const parcalar = yol.split(/[\\/]/).filter(Boolean)
   return parcalar[parcalar.length - 1] ?? ''
+}
+
+// ---------------------------------------------------------------- masaüstü veri klasörü
+
+/** Windows paketinin ve yeni sürümlerin veri klasörü adı: "Claude_…" / "claude_…". */
+const CLAUDE_KLASORU = /^claude_/i
+
+/**
+ * Claude Desktop'ın Windows'taki veri klasörü: oturum kayıtları (claude-code-sessions) ve arayüz dili
+ * (config.json) bunun altındadır. Yeri kuruluma göre değişir:
+ * - %APPDATA%\Claude;
+ * - %LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude (Windows paketinin kendi %APPDATA%'sı);
+ * - %LOCALAPPDATA%\Claude-Data\claude_* (yeni sürümler).
+ * Eski yerde dosya kalmış olabilir: config.json'u en son değişen seçilir, hiçbirinde yoksa %APPDATA%\Claude.
+ * Okunamayan yer atlanır, öbürlerine yine bakılır.
+ */
+export async function masaustuVeriKlasorunuBul(
+  listele: Okuyucu['listele'],
+  ayrac: string,
+  appData: string | undefined,
+  yerelAppData: string | undefined,
+): Promise<string | null> {
+  const bak = (yol: string): Promise<DosyaGirdisi[]> => listele(yol).catch(() => [])
+  const claudeKlasorleri = async (ust: string): Promise<string[]> =>
+    (await bak(ust)).filter(g => g.tur !== 'dosya' && CLAUDE_KLASORU.test(g.ad)).map(g => birlestir(ayrac, ust, g.ad))
+
+  const varsayilan = appData ? birlestir(ayrac, appData, 'Claude') : null
+  const adaylar = varsayilan ? [varsayilan] : []
+  if (yerelAppData) {
+    const paketler = await claudeKlasorleri(birlestir(ayrac, yerelAppData, 'Packages'))
+    adaylar.push(...paketler.map(p => birlestir(ayrac, p, 'LocalCache', 'Roaming', 'Claude')))
+    adaylar.push(...(await claudeKlasorleri(birlestir(ayrac, yerelAppData, 'Claude-Data'))))
+  }
+
+  let secilen = varsayilan
+  let enYeni = -1
+  for (const aday of adaylar) {
+    const ayar = (await bak(aday)).find(g => g.tur === 'dosya' && g.ad === 'config.json')
+    if (!ayar || ayar.degisim <= enYeni) continue
+    secilen = aday
+    enYeni = ayar.degisim
+  }
+  return secilen
 }
 
 // ---------------------------------------------------------------- JSON parçaları
